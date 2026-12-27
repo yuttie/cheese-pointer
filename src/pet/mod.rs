@@ -253,7 +253,9 @@ impl Pet {
             Event::Press(Button::Right | Button::Middle) => self.squeak = 0.45,
             Event::Release(_) => {},
             Event::Scroll(_) => {
-                self.scurry = 0.3;
+                // Hyprland reports scrolling at most every 0.3 s by default; run
+                // on for a little longer so that the feet do not stutter.
+                self.scurry = 0.4;
                 let behind = (self.rump - self.neck).normalize_or(Vec2::Y);
                 let from = self.rump + behind * 3.0 * s;
                 self.particles
@@ -398,6 +400,11 @@ impl Pet {
             Mood::Asleep if self.curl < 0.95 => Some(Duration::from_millis(33)),
             Mood::Asleep => Some(Duration::from_millis(100)),
         }
+    }
+
+    /// [`Pet::reach`] for this pet.
+    pub fn reach_now(&self) -> f32 {
+        Self::reach(&self.settings)
     }
 
     pub fn nose(&self) -> Vec2 {
