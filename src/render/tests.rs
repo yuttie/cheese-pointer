@@ -388,6 +388,25 @@ fn it_turns_round_instead_of_flipping_over() {
     }
 }
 
+#[test]
+fn it_turns_round_when_the_pointer_goes_straight_back() {
+    for speed in [3.0, 10.0, 20.0, 40.0] {
+        let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
+        let mut cursor = Vec2::ZERO;
+        while cursor.x < 400.0 {
+            cursor.x += speed;
+            pet.update(FRAME, cursor, &[]);
+        }
+        let turned = cursor.x - 80.0;
+        while cursor.x > turned {
+            cursor.x -= speed;
+            pet.update(FRAME, cursor, &[]);
+        }
+        let ahead = (pet.nose - pet.neck).normalize();
+        assert!(ahead.x < -0.5, "it still looks {ahead} at {speed}");
+    }
+}
+
 /// The farthest that any joint of its forelegs gets within a frame, as seen from the
 /// nose at size 1.0. It is left alone, but for moving on at `speed` pixels a frame
 /// and for `events`, both `at` a time.

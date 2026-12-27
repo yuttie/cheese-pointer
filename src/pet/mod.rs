@@ -540,6 +540,14 @@ impl Pet {
             0.0
         };
         let mut head = (self.nose - self.neck).normalize_or(Vec2::NEG_Y);
+        // Pushed back in a perfectly straight line, it would never begin to turn round.
+        let pushed = 1.0 - self.nose.distance(self.neck) / (self.build.head * s);
+        let side = if head.angle_to(self.neck - self.rump) < 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        head = Vec2::from_angle(0.05 * side * pushed.max(0.0)).rotate(head);
         let turn = head.angle_to(self.wheel_heading) * into_wheel;
         head = Vec2::from_angle(turn).rotate(head);
         self.neck = self.nose - head * self.build.head * s;
