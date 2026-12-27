@@ -438,6 +438,30 @@ impl Model {
         nearest
     }
 
+    /// Points all over the body, as seen from the hot spot.
+    #[cfg(test)]
+    pub fn landmarks(&self, pose: &Pose) -> Vec<(&'static str, Vec3)> {
+        let mut marks = vec![
+            ("nose", self.on_head(NOSE)),
+            ("forehead", self.on_head(Vec3::new(4.0, 0.0, 5.0))),
+            ("ear", self.on_head(EAR_ROOT)),
+        ];
+        for behind in [0.1, 0.5, 0.9] {
+            let at = self.build.head + behind * self.build.trunk;
+            marks.push(("back", self.at(at, 0.0, 12.0) + self.leaning(behind)));
+        }
+        for side in [-1.0, 1.0] {
+            let (foreleg, _) = self.front_leg_at(pose, side);
+            marks.extend(foreleg.map(|at| ("foreleg", at)));
+            marks.extend((self.hind_leg_at(pose, side)).map(|at| ("hind leg", at)));
+        }
+        marks.extend(self.tail.map(|at| ("tail", at)));
+        for (_, at) in &mut marks {
+            *at -= self.nose;
+        }
+        marks
+    }
+
     /// The same for a direction.
     fn head_direction(&self, direction: Vec3) -> Vec3 {
         let turned = Vec2::from_angle(self.pitch).rotate(Vec2::new(direction.x, direction.z));
@@ -799,11 +823,10 @@ impl Model {
         self.toes(sculpt, palette, palm, ahead, 4, 1.4);
     }
 
-    fn hind_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
+    /// Where the hip, the knee, the heel and the sole of a hind leg are.
+    fn hind_leg_at(&self, pose: &Pose, side: f32) -> [Vec3; 4] {
         let girth = self.build.girth;
-        // Fat spreads the legs and thickens them where they join the trunk.
         let apart = side * girth * (1.0 + 0.55 * self.build.fat);
-        let thick = girth * (1.0 + 0.6 * self.build.fat);
         let step = pose.gait.hind_foot(side > 0.0);
         let (spine, off_ground) = &self.hind_feet[usize::from(side > 0.0)];
         let stand = |behind, side, up| self.on(spine, behind, side, up + off_ground);
@@ -830,6 +853,13 @@ impl Model {
             6.7 * apart,
             1.1 * girth + 0.5 * lift,
         );
+        [hip, knee, heel, sole]
+    }
+
+    fn hind_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
+        let girth = self.build.girth;
+        let thick = girth * (1.0 + 0.6 * self.build.fat);
+        let [hip, knee, heel, sole] = self.hind_leg_at(pose, side);
         let thigh = [
             ball(hip, 5.0 * thick, palette.fur),
             ball(knee, 3.3 * thick, palette.fur),
@@ -847,6 +877,7 @@ impl Model {
             ],
             palette.skin_flesh(),
         );
+        let (spine, _) = &self.hind_feet[usize::from(side > 0.0)];
         let ahead = spine.body.direction(1.0, side * 0.15).extend(0.0);
         self.toes(sculpt, palette, sole, ahead, 5, 1.5);
     }

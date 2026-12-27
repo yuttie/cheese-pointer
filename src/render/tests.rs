@@ -6,6 +6,7 @@ use crate::pet::lash::STRIKE;
 use crate::pet::{Button, Event, Settings, TAIL_JOINTS};
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 use tiny_skia::Pixmap;
 
@@ -226,6 +227,125 @@ fn assert_the_nose_is_at_the_hot_spot(
         !close(5, 14),
         "something is in front of it, heading {heading}, {settings:?}"
     );
+}
+
+/// Where all of its body is. The tip of the nose stays where the cursor is.
+fn landmarks(pet: &Pet) -> Vec<(&'static str, Vec3)> {
+    let pose = pet.pose();
+    let mut marks = Model::new(pet, &pose).landmarks(&pose);
+    for (_, at) in &mut marks {
+        *at += pet.nose.extend(0.0) / pet.settings().size;
+    }
+    marks
+}
+
+/// What the user does.
+#[derive(Clone, Copy, Debug)]
+enum Act {
+    Press(Button),
+    Scroll(i32),
+    /// Moves on for half a second by that much a second, seen from where it looks.
+    Move(Vec2),
+    Drag,
+}
+
+/// The farthest that a part of the body gets in a millisecond while the user does two
+/// things. In so short a time, nothing gets far, unless it jumps.
+fn fastest_part(way: Vec2, acts: [(f32, Act); 2]) -> (f32, &'static str) {
+    const STEP: f32 = 0.001;
+    let (mut events, mut moves) = (vec![], vec![]);
+    for (at, act) in acts {
+        match act {
+            Act::Press(button) => {
+                events.push((at, Event::Press(button)));
+                events.push((at + 0.07, Event::Release(button)));
+            },
+            Act::Scroll(by) => events.push((at, Event::Scroll(by))),
+            Act::Move(by) => moves.push((at, by)),
+            Act::Drag => {
+                events.push((at, Event::Press(Button::Left)));
+                events.push((at + 0.55, Event::Release(Button::Left)));
+                moves.push((at + 0.03, Vec2::X * 300.0));
+            },
+        }
+    }
+    let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
+    let mut cursor = Vec2::ZERO;
+    for _ in 0..60 {
+        cursor += way * 5.0;
+        pet.update(FRAME, cursor, &[]);
+    }
+    let (start, end) = (acts[0].0, acts[1].0 + 1.5);
+    let waiting = (start / FRAME.as_secs_f32()) as usize;
+    for _ in 0..waiting {
+        pet.update(FRAME, cursor, &[]);
+    }
+    let mut fastest = (0.0, "");
+    let mut before = landmarks(&pet);
+    let mut now = waiting as f32 * FRAME.as_secs_f32();
+    while now < end {
+        let due = |at: f32| (now..now + STEP).contains(&at);
+        let due: Vec<Event> = (events.iter().filter(|e| due(e.0))).map(|e| e.1).collect();
+        for (at, by) in &moves {
+            if (*at..at + 0.5).contains(&now) {
+                cursor += way.rotate(*by) * STEP;
+            }
+        }
+        pet.update(Duration::from_secs_f32(STEP), cursor, &due);
+        let after = landmarks(&pet);
+        for ((part, from), (_, to)) in before.iter().zip(&after) {
+            let far = from.distance(*to);
+            if far > fastest.0 {
+                fastest = (far, part);
+            }
+        }
+        before = after;
+        now += STEP;
+    }
+    fastest
+}
+
+#[test]
+fn no_part_of_it_ever_jumps() {
+    let acts = [
+        Act::Press(Button::Left),
+        Act::Press(Button::Right),
+        Act::Press(Button::Middle),
+        Act::Scroll(1),
+        Act::Scroll(-1),
+        Act::Move(Vec2::X * 250.0),
+        Act::Move(Vec2::NEG_X * 400.0),
+        Act::Move(Vec2::Y * 700.0),
+        Act::Drag,
+    ];
+    let mut cases = vec![];
+    for way in [(1.0, 0.3), (-0.4, 1.0), (-0.7, -0.8)] {
+        let way = Vec2::from(way).normalize();
+        // Awake, about to curl up, and asleep.
+        for (start, gaps) in [
+            (1.0, &[0.05, 0.13, 0.3, 0.6, 1.1][..]),
+            (20.5, &[0.05, 0.3]),
+            (26.0, &[0.05]),
+        ] {
+            for (first, second, gap) in acts.iter().flat_map(|a| {
+                (acts.iter()).flat_map(move |b| gaps.iter().map(move |gap| (*a, *b, gap)))
+            }) {
+                cases.push((way, [(start, first), (start + gap, second)]));
+            }
+        }
+    }
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some(&(way, acts)) = cases.get(next.fetch_add(1, Relaxed)) {
+                    let (far, part) = fastest_part(way, acts);
+                    assert!(far < 4.5, "its {part} jumps by {far}, {way}, {acts:?}");
+                }
+            });
+        }
+    });
 }
 
 #[test]
