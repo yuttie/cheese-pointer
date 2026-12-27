@@ -59,6 +59,7 @@ wheel = "orange"   # orange, blue, yellow, mint, pink, purple, red, teal, cream,
 stand = "teal"     # the same colours; if left out, one that goes with the wheel
 sleep_after = 20   # seconds
 follow = false     # true: keep the normal cursor, the mouse runs after it
+cheese = false     # true: the cursor is a piece of cheese, the mouse runs after it
 ```
 
 ## What it does to your Hyprland session
@@ -70,9 +71,9 @@ notices that its overlay has gone and undoes it by itself.
 
 ## Limitations
 
-- The mouse always looks like a mouse: the pointer shapes that programs ask for,
-  such as the text beam or resize arrows, are not shown. Use `follow` if you
-  need them.
+- The mouse always looks like a mouse, and the cheese like cheese: the pointer
+  shapes that programs ask for, such as the text beam or resize arrows, are not
+  shown. Use `follow` without `cheese` if you need them.
 - Being drawn by a program, it lags the hardware cursor by a frame or two.
 - It appears in screenshots and recordings.
 - There is no sound.

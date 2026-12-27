@@ -8,6 +8,7 @@
 //! Models are built at size 1.0 around the ground below the nose.
 
 mod canvas;
+mod cheese;
 mod mouse;
 mod sculpt;
 mod wheel;
@@ -150,6 +151,24 @@ pub fn draw(pet: &Pet, look: &Look, target: &mut PixmapMut, origin: Vec2, scale:
         wheel::draw_in_front(&mut canvas, &model.wheel, &look.wheel);
     }
     particles(&mut canvas, pet, &edges);
+}
+
+/// How far the cheese reaches from the point that it marks, at size 1.0.
+const CHEESE_REACH: f32 = 34.0;
+
+/// How far from the cursor [`draw_cheese`] may draw, in logical pixels.
+pub fn cheese_reach(pet: &Pet) -> f32 {
+    CHEESE_REACH * pet.settings().size
+}
+
+/// Clears `target` and draws the cheese into it whose tip is `at` the cursor. The
+/// rest is as for [`draw`].
+pub fn draw_cheese(pet: &Pet, at: Vec2, target: &mut PixmapMut, origin: Vec2, scale: f32) {
+    target.fill(Color::TRANSPARENT);
+    let size = pet.settings().size * scale;
+    let at = (at - origin) * scale;
+    let view = Transform::from_scale(size, size).post_translate(at.x, at.y);
+    cheese::draw(&mut Canvas::new(target, view));
 }
 
 /// The part of the scene that is within the buffer.

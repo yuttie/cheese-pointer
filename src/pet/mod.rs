@@ -41,6 +41,11 @@ const GROOM_LENGTH: f32 = 2.4;
 /// and how far the cursor has to get away before it sets off again.
 const COMPANION_STOP: f32 = 26.0;
 const COMPANION_START: f32 = 44.0;
+/// The middle of the cheese as seen from the cursor, on the ground at size 1.0, and
+/// the same two distances from there, which leave the nose next to the cheese.
+const CHEESE_MIDDLE: Vec2 = Vec2::new(12.0, 17.0);
+const CHEESE_STOP: f32 = 19.0;
+const CHEESE_START: f32 = 34.0;
 
 /// Of the wheel's inside, at size 1.0.
 pub(crate) const WHEEL_RADIUS: f32 = 33.0;
@@ -84,6 +89,8 @@ pub enum Role {
     Pointer,
     /// The mouse runs after a cursor that stays visible.
     Companion,
+    /// The mouse runs after a piece of cheese that takes the place of the cursor.
+    CheeseHunter,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -125,6 +132,9 @@ pub struct Pet {
 
     /// The tip of the nose on the screen. All other positions are on the ground.
     tip: Vec2,
+    /// Also on the screen, and how long to go on as if it was still moving.
+    cursor: Vec2,
+    cursor_moved: f32,
     pub(crate) nose: Vec2,
     /// These two are without what [`Pet::spine`] adds.
     pub(crate) neck: Vec2,
@@ -166,13 +176,16 @@ pub struct Pet {
 }
 
 impl Pet {
-    pub fn new(settings: Settings, at: Vec2) -> Self {
+    pub fn new(settings: Settings, cursor: Vec2) -> Self {
         let s = settings.size;
         let build = Build::new(settings.head, settings.plumpness);
         // Start out like an ordinary pointer: nose to the upper left.
         let back = Vec2::new(1.0, 1.2).normalize();
-        let tip = at;
-        let at = camera::to_ground(at);
+        let mut at = camera::to_ground(cursor);
+        if settings.role == Role::CheeseHunter {
+            // Next to the cheese rather than under it.
+            at += (CHEESE_MIDDLE + back * CHEESE_STOP * 0.9) * s;
+        }
         let neck = at + back * build.head * s;
         let rump = neck + back * build.trunk * s;
         let tail = std::array::from_fn(|i| rump + back * (i as f32) * build.tail_segment * s);
@@ -181,7 +194,9 @@ impl Pet {
             build,
             rng: Rng::new(0x9e37_79b9),
             clock: 0.0,
-            tip,
+            tip: camera::to_screen(at),
+            cursor,
+            cursor_moved: 0.0,
             nose: at,
             neck,
             rump,
@@ -218,6 +233,10 @@ impl Pet {
             return;
         }
         self.clock += dt;
+        if cursor != self.cursor {
+            self.cursor = cursor;
+            self.cursor_moved = 0.1;
+        }
 
         let was_asleep = self.mood() == Mood::Asleep;
         let old_nose = self.nose;
@@ -243,6 +262,8 @@ impl Pet {
         }
         if let Some(from) = self.held_from
             && !self.carrying
+            // One piece of cheese is enough.
+            && self.settings.role != Role::CheeseHunter
             && self.nose.distance(from) > DRAG_THRESHOLD
         {
             self.carrying = true;
@@ -257,6 +278,7 @@ impl Pet {
         self.update_particles(dt);
 
         for timer in [
+            &mut self.cursor_moved,
             &mut self.poke,
             &mut self.chomp,
             &mut self.squeak,
@@ -274,16 +296,17 @@ impl Pet {
             return;
         }
         let s = self.settings.size;
-        let away = camera::to_ground(cursor) - self.nose;
-        let distance = away.length();
-        let limit = if self.chasing {
-            COMPANION_STOP
+        let (aim, stop, start) = if self.settings.role == Role::CheeseHunter {
+            (CHEESE_MIDDLE * s, CHEESE_STOP, CHEESE_START)
         } else {
-            COMPANION_START
+            (Vec2::ZERO, COMPANION_STOP, COMPANION_START)
         };
+        let away = camera::to_ground(cursor) + aim - self.nose;
+        let distance = away.length();
+        let limit = if self.chasing { stop } else { start };
         self.chasing = distance > limit * s;
         if self.chasing {
-            let gap = distance - COMPANION_STOP * s * 0.9;
+            let gap = distance - stop * s * 0.9;
             let step = (gap * 7.0).clamp(90.0 * s, 2600.0) * dt;
             self.nose += away / distance * step.min(gap.max(0.0));
             self.tip = camera::to_screen(self.nose);
@@ -528,6 +551,7 @@ impl Pet {
     /// motion and wants every frame the display can show.
     pub fn frame_budget(&self) -> Option<Duration> {
         let in_motion = self.speed > 2.0
+            || (self.cheese().is_some() && self.cursor_moved > 0.0)
             || self.gait.going > 0.02
             || self.poke
                 + self.lash
@@ -568,6 +592,11 @@ impl Pet {
     /// 0 while there is no wheel, 1 when the mouse is well inside it.
     pub fn wheel(&self) -> f32 {
         self.wheel
+    }
+
+    /// Where the tip of the cheese is, if that is what the mouse runs after.
+    pub fn cheese(&self) -> Option<Vec2> {
+        (self.settings.role == Role::CheeseHunter).then_some(self.cursor)
     }
 
     pub fn is_carrying(&self) -> bool {

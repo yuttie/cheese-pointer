@@ -11,7 +11,8 @@ use std::time::Duration;
 /// Turns your mouse pointer into an actual mouse.
 ///
 /// Options given here override ~/.config/cheese-pointer/config.toml, which accepts
-/// the same names: size, head, plumpness, fur, wheel, stand, sleep_after and follow.
+/// the same names: size, head, plumpness, fur, wheel, stand, sleep_after, follow and
+/// cheese.
 #[derive(Parser, Debug, Default)]
 #[command(version)]
 pub struct Args {
@@ -50,6 +51,10 @@ pub struct Args {
     #[arg(long)]
     follow: bool,
 
+    /// Turn the cursor into a piece of cheese and let the mouse run after it
+    #[arg(long)]
+    cheese: bool,
+
     /// Read this configuration file instead of the default one
     #[arg(long, value_name = "FILE")]
     config: Option<PathBuf>,
@@ -66,6 +71,7 @@ struct File {
     stand: Option<String>,
     sleep_after: Option<f32>,
     follow: Option<bool>,
+    cheese: Option<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -137,7 +143,9 @@ fn merge(args: Args, file: File) -> Result<Config> {
     let (wheel, stand) = (args.wheel.or(file.wheel), args.stand.or(file.stand));
     config.look.wheel =
         WheelColors::new(wheel.as_deref(), stand.as_deref()).map_err(anyhow::Error::msg)?;
-    if args.follow || file.follow == Some(true) {
+    if args.cheese || file.cheese == Some(true) {
+        config.settings.role = Role::CheeseHunter;
+    } else if args.follow || file.follow == Some(true) {
         config.settings.role = Role::Companion;
     }
     Ok(config)
@@ -168,6 +176,22 @@ mod tests {
         let wheel = WheelColors::new(Some("#ff8000"), Some("cream"));
         assert_eq!(config.look.wheel, wheel.unwrap());
         assert_eq!(config.settings.role, Role::Companion);
+    }
+
+    #[test]
+    fn cheese_includes_following() {
+        let role = |line: &str, cheese: bool| {
+            let args = Args {
+                cheese,
+                ..Args::default()
+            };
+            let file = toml::from_str(line).unwrap();
+            merge(args, file).unwrap().settings.role
+        };
+        assert_eq!(role("", false), Role::Pointer);
+        assert_eq!(role("", true), Role::CheeseHunter);
+        assert_eq!(role("follow = true", true), Role::CheeseHunter);
+        assert_eq!(role("cheese = true", false), Role::CheeseHunter);
     }
 
     #[test]

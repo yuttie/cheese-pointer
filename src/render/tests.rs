@@ -354,3 +354,33 @@ fn the_rim_of_the_wheel_has_no_gaps() {
         }
     }
 }
+
+#[test]
+fn the_tip_of_the_cheese_is_at_the_cursor() {
+    for (size, scale) in [(0.5, 1.0), (1.0, 1.0), (1.0, 1.333), (3.0, 2.0)] {
+        let settings = Settings {
+            size,
+            ..Settings::default()
+        };
+        let pet = Pet::new(settings, Vec2::ZERO);
+        let (cursor, reach) = (Vec2::new(321.5, 123.25), cheese_reach(&pet));
+        let side = (2.0 * reach * scale) as u32;
+        let mut pixmap = Pixmap::new(side, side).unwrap();
+        let origin = cursor - Vec2::splat(reach);
+        draw_cheese(&pet, cursor, &mut pixmap.as_mut(), origin, scale);
+        assert_nothing_is_cut_off(&pixmap, "the cheese");
+
+        // The outline is opaque, and the shadow is not.
+        let solid: Vec<Vec2> = (0..side * side)
+            .map(|i| (i % side, i / side))
+            .filter(|(x, y)| alpha(&pixmap, *x, *y) > 200)
+            .map(|(x, y)| Vec2::new(x as f32, y as f32) + 0.5)
+            .collect();
+        let tip = solid.iter().copied().min_by(|a, b| {
+            let along = |p: &Vec2| p.x + p.y;
+            along(a).total_cmp(&along(b))
+        });
+        let off = tip.unwrap().distance(Vec2::splat(reach * scale));
+        assert!(off < 1.0 + 0.5 * size * scale, "{size}, {scale}: {off}");
+    }
+}

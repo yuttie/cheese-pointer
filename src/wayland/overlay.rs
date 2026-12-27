@@ -66,6 +66,8 @@ struct View {
     layer_viewport: WpViewport,
     fractional_scale: WpFractionalScaleV1,
     mouse: Sprite,
+    /// Above the mouse, as its tip is what the user points with.
+    cheese: Sprite,
 }
 
 /// A picture somewhere on an output.
@@ -79,9 +81,11 @@ struct Sprite {
 impl Drop for View {
     fn drop(&mut self) {
         // The layer surface itself is destroyed by its own type.
-        self.mouse.viewport.destroy();
-        self.mouse.role.destroy();
-        self.mouse.surface.destroy();
+        for sprite in [&self.cheese, &self.mouse] {
+            sprite.viewport.destroy();
+            sprite.role.destroy();
+            sprite.surface.destroy();
+        }
         self.fractional_scale.destroy();
         self.layer_viewport.destroy();
     }
@@ -137,14 +141,17 @@ impl Overlays {
         // Clicks go to whatever is below.
         let untouchable = Region::new(&self.compositor)?;
         surface.set_input_region(Some(untouchable.wl_region()));
-        let (role, sprite) = self.subcompositor.create_subsurface(surface.clone(), qh);
-        sprite.set_input_region(Some(untouchable.wl_region()));
-        let mouse = Sprite {
-            viewport: self.viewporter.get_viewport(&sprite, qh, Silent),
-            surface: sprite,
-            role,
-            showing: false,
-        };
+        // Each is above those before it.
+        let [mouse, cheese] = std::array::from_fn(|_| {
+            let (role, sprite) = self.subcompositor.create_subsurface(surface.clone(), qh);
+            sprite.set_input_region(Some(untouchable.wl_region()));
+            Sprite {
+                viewport: self.viewporter.get_viewport(&sprite, qh, Silent),
+                surface: sprite,
+                role,
+                showing: false,
+            }
+        });
 
         let view = View {
             output,
@@ -159,6 +166,7 @@ impl Overlays {
             ),
             layer,
             mouse,
+            cheese,
         };
         view.layer.commit();
         self.views.push(view);
@@ -170,20 +178,41 @@ impl Overlays {
     pub fn draw(&mut self, pet: &Pet, look: &Look, qh: &QueueHandle<App>) -> Result<bool> {
         let mut submitted = false;
         for view in &mut self.views {
-            let at = pet.tip() - view.position.as_vec2();
-            let Some(tile) = Tile::around(at, pet.reach(), view.scale, view.size) else {
+            let place = |at: Vec2, reach: f32| {
+                let at = at - view.position.as_vec2();
+                Tile::around(at, reach, view.scale, view.size)
+            };
+            let scale = view.scale as f32 / SCALE_UNIT as f32;
+            let origin = |tile: &Tile| (tile.corner + view.position).as_vec2();
+
+            let mouse = place(pet.tip(), pet.reach());
+            let cheese = pet.cheese().and_then(|at| {
+                let tile = place(at, render::cheese_reach(pet))?;
+                Some((tile, at))
+            });
+            if mouse.is_none() && cheese.is_none() {
                 view.hide();
                 continue;
-            };
-            view.mouse
-                .show(&mut self.pool, &tile, view.scale, |target| {
-                    let origin = (tile.corner + view.position).as_vec2();
-                    let scale = view.scale as f32 / SCALE_UNIT as f32;
-                    render::draw(pet, look, target, origin, scale);
-                })?;
+            }
+            if let Some(tile) = mouse {
+                view.mouse
+                    .show(&mut self.pool, &tile, view.scale, |target| {
+                        render::draw(pet, look, target, origin(&tile), scale);
+                    })?;
+            } else {
+                view.mouse.hide();
+            }
+            if let Some((tile, at)) = cheese {
+                view.cheese
+                    .show(&mut self.pool, &tile, view.scale, |target| {
+                        render::draw_cheese(pet, at, target, origin(&tile), scale);
+                    })?;
+            } else {
+                view.cheese.hide();
+            }
 
-            // The subsurface is synchronised: its new picture and its new position
-            // both take effect with this commit of its parent.
+            // The subsurfaces are synchronised: their new pictures and their new
+            // positions all take effect with this commit of their parent.
             let parent = view.layer.wl_surface();
             parent.frame(qh, FrameCallbackData(parent.clone()));
             parent.commit();
@@ -206,7 +235,8 @@ impl Overlays {
 
 impl View {
     fn hide(&mut self) {
-        if self.mouse.hide() {
+        let hidden = [self.mouse.hide(), self.cheese.hide()];
+        if hidden.contains(&true) {
             self.layer.commit();
         }
     }

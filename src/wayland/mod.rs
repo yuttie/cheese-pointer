@@ -1,9 +1,9 @@
 //! The Wayland backend.
 //!
 //! Each output gets a layer surface that covers it but is nothing more than one
-//! transparent pixel, stretched. The mouse is a small subsurface on top of it.
-//! Moving the mouse thus means moving a subsurface, and no buffer is ever larger
-//! than the mouse itself.
+//! transparent pixel, stretched. The mouse is a small subsurface on top of it, and
+//! so is the cheese that it may run after. Moving them thus means moving a
+//! subsurface, and no buffer is ever larger than the mouse itself.
 
 mod hyprland;
 mod overlay;
@@ -46,7 +46,7 @@ pub fn run(config: Config) -> Result<()> {
         overlays: Overlays::new(&globals, &handle)?,
         handle,
         hyprland,
-        hide_cursor: config.settings.role == Role::Pointer,
+        hide_cursor: config.settings.role != Role::Companion,
         look: config.look,
         pet,
         inputs: Vec::new(),

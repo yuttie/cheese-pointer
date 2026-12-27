@@ -126,6 +126,47 @@ fn a_companion_runs_up_to_the_cursor_and_stops_short() {
 }
 
 #[test]
+fn it_runs_up_to_the_cheese_but_not_onto_it() {
+    let start = Vec2::new(500.0, 500.0);
+    for way in (0..8).map(|i| Vec2::from_angle(i as f32 / 8.0 * TAU)) {
+        let mut pet = Pet::new(
+            Settings {
+                role: Role::CheeseHunter,
+                ..Settings::default()
+            },
+            start,
+        );
+        let middle = camera::to_ground(start) + CHEESE_MIDDLE;
+        assert!(pet.nose.distance(middle) > 14.0);
+        run(&mut pet, 0.5, start);
+        let cursor = start + way * 400.0;
+        run(&mut pet, 3.0, cursor);
+        assert_eq!(pet.cheese(), Some(cursor));
+        let middle = camera::to_ground(cursor) + CHEESE_MIDDLE;
+        let distance = pet.nose.distance(middle);
+        assert!((14.0..=CHEESE_STOP).contains(&distance), "{distance}");
+    }
+}
+
+#[test]
+fn the_cheese_follows_the_cursor_at_once_while_the_mouse_rests() {
+    let mut pet = pet(Role::CheeseHunter);
+    let cursor = Vec2::new(500.0, 500.0);
+    run(&mut pet, 4.0, cursor);
+    assert!(pet.frame_budget().is_some());
+    let nose = pet.nose;
+    pet.update(FRAME, cursor + Vec2::X, &[]);
+    assert_eq!(pet.nose, nose);
+    assert_eq!(pet.cheese(), Some(cursor + Vec2::X));
+    assert_eq!(pet.frame_budget(), None);
+
+    // Holding a button does not give it a second piece.
+    pet.update(FRAME, cursor, &[Event::Press(Button::Left)]);
+    run(&mut pet, 1.0, cursor + Vec2::X * 300.0);
+    assert!(!pet.is_carrying());
+}
+
+#[test]
 fn it_only_asks_for_every_frame_while_something_moves() {
     let mut pet = pet(Role::Pointer);
     pet.update(FRAME, Vec2::new(560.0, 500.0), &[]);
