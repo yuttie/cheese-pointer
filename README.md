@@ -4,8 +4,8 @@ Turns your mouse pointer into an actual mouse.
 
 ![The mouse in various moods](docs/moods.png)
 
-You look at it from above, and the tip of its nose is the point you click with.
-The rest of the animal is dragged along behind it: it turns, swings around
+You look down on it at an angle, and the tip of its nose is the point you click
+with. The rest of the animal is dragged along behind it: it turns, swings around
 corners and trails its tail.
 
 | You | The mouse |
@@ -14,7 +14,7 @@ corners and trails its tail.
 | click | takes a bite |
 | drag | carries a piece of cheese until you let go |
 | click the right or middle button | squeaks |
-| scroll | scurries on the spot |
+| scroll | runs in a wheel |
 | do nothing | grooms itself, then curls up and sleeps |
 
 ## Requirements
@@ -73,6 +73,7 @@ notices that its overlay has gone and undoes it by itself.
 
 ## Code
 
-`src/pet` (movement) and `src/render.rs` (drawing) are free of any windowing
-system; `src/wayland` drives them. A macOS port would add a sibling of
-`src/wayland`. `cargo run --example contact_sheet` draws all moods into a PNG.
+`src/pet` (movement) and `src/render` (a small 3D model, drawn as vector shapes)
+are free of any windowing system; `src/wayland` drives them. A macOS port would
+add a sibling of `src/wayland`. `cargo run --example contact_sheet` draws all
+moods into a PNG.
