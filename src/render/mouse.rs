@@ -271,7 +271,7 @@ impl Model {
 
     fn trunk(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose) {
         let breath = 0.025 * (pose.clock * 2.4).sin() * (1.0 + pose.curl);
-        let bounce = 0.5 * (pose.gait * 2.0).sin() * pose.stride;
+        let bounce = pose.gait.arch();
         let spine = TRUNK.map(|(along, up, r)| {
             // Neither the neck nor the root of the tail moves by itself.
             let free = (along * PI).sin();
@@ -513,21 +513,17 @@ impl Model {
         sculpt.smooth_limb(&rim, flesh);
     }
 
-    /// How far a foot is ahead of its resting place, and how high it is.
-    fn step(pose: &Pose, phase: f32) -> (f32, f32) {
-        let (sin, cos) = (pose.gait + phase).sin_cos();
-        (3.4 * sin * pose.stride, 1.9 * cos.max(0.0) * pose.stride)
-    }
-
     fn front_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
         let girth = self.build.girth;
         // Fat spreads the legs and thickens them where they join the trunk.
         let apart = side * girth * (1.0 + 0.55 * self.build.fat);
         let thick = girth * (1.0 + 0.6 * self.build.fat);
-        // Diagonal pairs of legs move together, as in a trot.
-        let (swing, lift) = Self::step(pose, if side > 0.0 { 0.0 } else { PI });
+        let step = pose.gait.forefoot(side > 0.0);
+        let (swing, lift) = (step.ahead, step.up);
         let chest = self.build.head;
         let shoulder = self.at(chest + 2.6 * girth, 3.4 * apart, 5.4 * girth);
+        // It rests ahead of the shoulder but swings below it.
+        let paw = chest + (3.2 * pose.gait.going - 1.4) * girth - swing;
         let elbow = self.at(
             chest + 3.0 * girth - 0.4 * swing,
             4.8 * apart,
@@ -542,8 +538,8 @@ impl Model {
             )
         } else {
             (
-                self.at(chest + 0.2 * girth - swing, 4.7 * apart, 1.9 * girth + lift),
-                self.at(chest - 1.4 * girth - swing, 4.8 * apart, 1.2 * girth + lift),
+                self.at(paw + 1.6 * girth, 4.7 * apart, 1.9 * girth + lift),
+                self.at(paw, 4.8 * apart, 1.2 * girth + lift),
                 self.head.direction(1.0, side * 0.12).extend(0.0),
             )
         };
@@ -568,7 +564,8 @@ impl Model {
         // Fat spreads the legs and thickens them where they join the trunk.
         let apart = side * girth * (1.0 + 0.55 * self.build.fat);
         let thick = girth * (1.0 + 0.6 * self.build.fat);
-        let (swing, lift) = Self::step(pose, if side > 0.0 { PI } else { 0.0 });
+        let step = pose.gait.hind_foot(side > 0.0);
+        let (swing, lift) = (step.ahead, step.up);
         let hips = self.build.head + 0.72 * self.build.trunk;
         let hip = self.at(hips, 3.0 * apart, 6.6 * girth);
         let knee = self.at(
@@ -579,12 +576,12 @@ impl Model {
         let heel = self.at(
             hips + 0.6 * girth - swing,
             5.8 * apart,
-            1.5 * girth + 1.4 * lift,
+            1.5 * girth + 0.8 * lift,
         );
         let sole = self.at(
             hips - 4.2 * girth - swing,
             6.7 * apart,
-            1.1 * girth + 0.7 * lift,
+            1.1 * girth + 0.5 * lift,
         );
         let thigh = [
             ball(hip, 5.0 * thick, palette.fur),

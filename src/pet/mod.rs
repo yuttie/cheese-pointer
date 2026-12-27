@@ -9,12 +9,14 @@
 //! looks down on; heights only matter to the renderer.
 
 mod build;
+mod gait;
 mod particles;
 
 pub use particles::{Kind as ParticleKind, Particle};
 
 use crate::camera;
 pub(crate) use build::Build;
+use gait::Gait;
 use glam::Vec2;
 use particles::Rng;
 use std::f32::consts::TAU;
@@ -122,9 +124,7 @@ pub struct Pet {
     pub(crate) tail: [Vec2; TAIL_JOINTS],
 
     speed: f32,
-    gait: f32,
-    /// 0 when the feet are still, 1 when they are running.
-    stride: f32,
+    gait: Gait,
     still_for: f32,
     chasing: bool,
 
@@ -172,8 +172,7 @@ impl Pet {
             rump,
             tail,
             speed: 0.0,
-            gait: 0.0,
-            stride: 0.0,
+            gait: Gait::new(build.trunk),
             still_for: 0.0,
             chasing: false,
             curl: 0.0,
@@ -327,10 +326,7 @@ impl Pet {
         let s = self.settings.size;
         let treading = self.wheel_speed * self.wheel;
         let travelled = moved + treading * WHEEL_RADIUS * s * dt;
-        // Legs that turn faster than this just alias into a flicker.
-        self.gait = (self.gait + (travelled / (13.0 * s)).min(12.0 * dt) * TAU).rem_euclid(TAU);
-        let running = self.speed > 12.0 * s || treading > 1.0;
-        self.stride += (f32::from(running) - self.stride) * ease(16.0, dt);
+        self.gait.update(travelled / s, dt);
 
         if self.speed > 1500.0 && self.rng.next() < 24.0 * dt {
             let behind = (self.rump - self.neck).normalize_or(Vec2::Y);
@@ -384,7 +380,7 @@ impl Pet {
         let s = self.settings.size;
         let back = (self.rump - self.neck).normalize_or(Vec2::Y);
         let side = back.perp();
-        let resting = (1.0 - self.stride) * (1.0 - self.curl);
+        let resting = (1.0 - self.gait.going) * (1.0 - self.curl);
 
         self.tail[0] = self.rump + back * 2.0 * s;
         let mut along = back;
@@ -440,7 +436,7 @@ impl Pet {
     /// motion and wants every frame the display can show.
     pub fn frame_budget(&self) -> Option<Duration> {
         let in_motion = self.speed > 2.0
-            || self.stride > 0.02
+            || self.gait.going > 0.02
             || self.chomp + self.squeak + self.startle + self.wheel + self.wheel_left > 0.0
             || (self.mood() != Mood::Asleep && self.curl > 0.0)
             || self.particles.iter().any(|p| p.kind != ParticleKind::Z);
@@ -497,7 +493,7 @@ impl Pet {
         Pose {
             clock: self.clock,
             gait: self.gait,
-            stride: self.stride,
+
             curl: self.curl,
             chomp: pulse(self.chomp, 0.26),
             squeak: 1.0 - self.squeak / 0.45,
@@ -515,8 +511,7 @@ impl Pet {
 
 pub(crate) struct Pose {
     pub clock: f32,
-    pub gait: f32,
-    pub stride: f32,
+    pub gait: Gait,
     pub curl: f32,
     pub chomp: f32,
     /// Progress from 0 to 1.

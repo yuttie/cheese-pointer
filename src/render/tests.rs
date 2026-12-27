@@ -98,16 +98,23 @@ fn live_through_everything(way: Vec2, settings: Settings) {
 fn the_hot_spot_is_at_the_nose_whichever_way_it_faces() {
     for settings in builds() {
         for heading in 0..32 {
-            assert_the_nose_is_at_the_hot_spot(settings, heading);
+            assert_the_nose_is_at_the_hot_spot(settings, heading, 4.0);
         }
     }
 }
 
-fn assert_the_nose_is_at_the_hot_spot(settings: Settings, heading: usize) {
+#[test]
+fn the_hot_spot_is_at_the_nose_at_full_speed() {
+    for heading in 0..32 {
+        assert_the_nose_is_at_the_hot_spot(Settings::default(), heading, 9.0);
+    }
+}
+
+fn assert_the_nose_is_at_the_hot_spot(settings: Settings, heading: usize, speed: f32) {
     let way = Vec2::from_angle(heading as f32 * std::f32::consts::TAU / 32.0);
     let mut pet = Pet::new(settings, Vec2::ZERO);
     for i in 0..60 {
-        pet.update(FRAME, way * i as f32 * 4.0, &[]);
+        pet.update(FRAME, way * i as f32 * speed, &[]);
     }
     let pixmap = picture(&pet, 1.0);
     let middle = pixmap.width() as i32 / 2;
