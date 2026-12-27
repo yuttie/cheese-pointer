@@ -345,7 +345,11 @@ impl Model {
             }
         }
         let nose = part((NOSE - Vec3::X * 1.0, 1.3), palette.flesh);
-        sculpt.limb(&[nose], palette.skin_flesh());
+        let bare = Flesh {
+            contour: None,
+            ..palette.skin_flesh()
+        };
+        sculpt.limb(&[nose], bare);
     }
 
     fn eye(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, at: Vec3) {

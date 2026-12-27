@@ -306,7 +306,9 @@ impl Piece {
         let (p, d) = (at - self.start.xy(), self.along.xy());
         let length = d.length();
         let sin = -self.growth / length.max(1e-5);
-        let t = if sin.abs() < 0.999 {
+        let t = if length < 1e-5 {
+            0.0
+        } else if sin.abs() < 0.999 {
             let x = p.dot(d) / length;
             let y = p.perp_dot(d).abs() / length;
             ((x - y * sin / (1.0 - sin * sin).sqrt()) / length).clamp(0.0, 1.0)
