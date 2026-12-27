@@ -65,18 +65,23 @@ struct View {
     layer: LayerSurface,
     layer_viewport: WpViewport,
     fractional_scale: WpFractionalScaleV1,
-    sprite: WlSurface,
-    sprite_role: WlSubsurface,
-    sprite_viewport: WpViewport,
+    mouse: Sprite,
+}
+
+/// A picture somewhere on an output.
+struct Sprite {
+    surface: WlSurface,
+    role: WlSubsurface,
+    viewport: WpViewport,
     showing: bool,
 }
 
 impl Drop for View {
     fn drop(&mut self) {
         // The layer surface itself is destroyed by its own type.
-        self.sprite_viewport.destroy();
-        self.sprite_role.destroy();
-        self.sprite.destroy();
+        self.mouse.viewport.destroy();
+        self.mouse.role.destroy();
+        self.mouse.surface.destroy();
         self.fractional_scale.destroy();
         self.layer_viewport.destroy();
     }
@@ -129,11 +134,17 @@ impl Overlays {
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
 
-        let (sprite_role, sprite) = self.subcompositor.create_subsurface(surface.clone(), qh);
         // Clicks go to whatever is below.
         let untouchable = Region::new(&self.compositor)?;
         surface.set_input_region(Some(untouchable.wl_region()));
+        let (role, sprite) = self.subcompositor.create_subsurface(surface.clone(), qh);
         sprite.set_input_region(Some(untouchable.wl_region()));
+        let mouse = Sprite {
+            viewport: self.viewporter.get_viewport(&sprite, qh, Silent),
+            surface: sprite,
+            role,
+            showing: false,
+        };
 
         let view = View {
             output,
@@ -146,11 +157,8 @@ impl Overlays {
                 qh,
                 ScaleOf(surface.clone()),
             ),
-            sprite_viewport: self.viewporter.get_viewport(&sprite, qh, Silent),
             layer,
-            sprite,
-            sprite_role,
-            showing: false,
+            mouse,
         };
         view.layer.commit();
         self.views.push(view);
@@ -162,47 +170,23 @@ impl Overlays {
     pub fn draw(&mut self, pet: &Pet, look: &Look, qh: &QueueHandle<App>) -> Result<bool> {
         let mut submitted = false;
         for view in &mut self.views {
-            let nose = pet.tip() - view.position.as_vec2();
-            let Some(tile) = Tile::around(nose, pet.reach(), view.scale, view.size) else {
+            let at = pet.tip() - view.position.as_vec2();
+            let Some(tile) = Tile::around(at, pet.reach(), view.scale, view.size) else {
                 view.hide();
                 continue;
             };
-            let IVec2 {
-                x: width,
-                y: height,
-            } = tile.pixels(view.scale);
-            let (buffer, canvas) =
-                self.pool
-                    .create_buffer(width, height, width * 4, Format::Argb8888)?;
-            let mut pixmap = PixmapMut::from_bytes(canvas, width as u32, height as u32)
-                .context("the buffer does not have the size of the picture")?;
-            render::draw(
-                pet,
-                look,
-                &mut pixmap,
-                (tile.corner + view.position).as_vec2(),
-                view.scale as f32 / SCALE_UNIT as f32,
-            );
-            // tiny-skia writes RGBA, while Argb8888 is BGRA in memory.
-            canvas
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .for_each(|p| p.swap(0, 2));
+            view.mouse
+                .show(&mut self.pool, &tile, view.scale, |target| {
+                    let origin = (tile.corner + view.position).as_vec2();
+                    let scale = view.scale as f32 / SCALE_UNIT as f32;
+                    render::draw(pet, look, target, origin, scale);
+                })?;
 
-            buffer.attach_to(&view.sprite)?;
-            view.sprite.damage_buffer(0, 0, width, height);
-            view.sprite_viewport
-                .set_destination(tile.size.x, tile.size.y);
-            view.sprite_role.set_position(tile.corner.x, tile.corner.y);
-            view.sprite.commit();
-
-            // The subsurface is synchronised: its new picture and its new
-            // position both take effect with this commit of its parent.
+            // The subsurface is synchronised: its new picture and its new position
+            // both take effect with this commit of its parent.
             let parent = view.layer.wl_surface();
             parent.frame(qh, FrameCallbackData(parent.clone()));
             parent.commit();
-            view.showing = true;
             submitted = true;
         }
         Ok(submitted)
@@ -222,11 +206,53 @@ impl Overlays {
 
 impl View {
     fn hide(&mut self) {
-        if std::mem::take(&mut self.showing) {
-            self.sprite.attach(None, 0, 0);
-            self.sprite.commit();
+        if self.mouse.hide() {
             self.layer.commit();
         }
+    }
+}
+
+impl Sprite {
+    /// Has `paint` fill the tile. It is not seen before the parent's next commit.
+    fn show(
+        &mut self,
+        pool: &mut SlotPool,
+        tile: &Tile,
+        scale: i32,
+        paint: impl FnOnce(&mut PixmapMut),
+    ) -> Result<()> {
+        let IVec2 {
+            x: width,
+            y: height,
+        } = tile.pixels(scale);
+        let (buffer, canvas) = pool.create_buffer(width, height, width * 4, Format::Argb8888)?;
+        let mut pixmap = PixmapMut::from_bytes(canvas, width as u32, height as u32)
+            .context("the buffer does not have the size of the picture")?;
+        paint(&mut pixmap);
+        // tiny-skia writes RGBA, while Argb8888 is BGRA in memory.
+        canvas
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .for_each(|p| p.swap(0, 2));
+
+        buffer.attach_to(&self.surface)?;
+        self.surface.damage_buffer(0, 0, width, height);
+        self.viewport.set_destination(tile.size.x, tile.size.y);
+        self.role.set_position(tile.corner.x, tile.corner.y);
+        self.surface.commit();
+        self.showing = true;
+        Ok(())
+    }
+
+    /// Returns whether it was there. It is gone after the parent's next commit.
+    fn hide(&mut self) -> bool {
+        let was_showing = std::mem::take(&mut self.showing);
+        if was_showing {
+            self.surface.attach(None, 0, 0);
+            self.surface.commit();
+        }
+        was_showing
     }
 }
 
