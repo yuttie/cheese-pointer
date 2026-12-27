@@ -162,7 +162,7 @@ impl Overlays {
     pub fn draw(&mut self, pet: &Pet, coat: &Coat, qh: &QueueHandle<App>) -> Result<bool> {
         let mut submitted = false;
         for view in &mut self.views {
-            let nose = pet.nose() - view.position.as_vec2();
+            let nose = pet.tip() - view.position.as_vec2();
             let Some(tile) = Tile::around(nose, pet.reach_now(), view.scale, view.size) else {
                 view.hide();
                 continue;

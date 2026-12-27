@@ -4,12 +4,14 @@
 use cheese_pointer::pet::{Button, Event, Pet, Settings};
 use cheese_pointer::render::{Coat, draw};
 use glam::Vec2;
+use std::f32::consts::TAU;
 use std::time::Duration;
-use tiny_skia::{Color, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{Color, IntRect, Pixmap, PixmapPaint, Transform};
 
 const FRAME: Duration = Duration::from_micros(16_667);
-const CELL: f32 = 130.0;
-const SCALE: f32 = 2.0;
+const CELL: u32 = 260;
+const COLUMNS: u32 = 5;
+const SCALE: f32 = 2.4;
 
 fn after(seconds: f32, path: impl Fn(f32) -> Vec2, events: &[(f32, Event)]) -> Pet {
     let settings = Settings {
@@ -30,55 +32,98 @@ fn after(seconds: f32, path: impl Fn(f32) -> Vec2, events: &[(f32, Event)]) -> P
     pet
 }
 
+/// The picture of the pet without the empty space around it.
+fn cut_out(pet: &Pet, coat: &str) -> Pixmap {
+    let reach = pet.reach_now();
+    let side = (2.0 * reach * SCALE) as u32;
+    let mut picture = Pixmap::new(side, side).unwrap();
+    let origin = pet.tip() - Vec2::splat(reach);
+    draw(
+        pet,
+        &coat.parse::<Coat>().unwrap(),
+        &mut picture.as_mut(),
+        origin,
+        SCALE,
+    );
+    let inked = |i: &usize| picture.pixels()[*i].alpha() > 0;
+    let all = 0..(side * side) as usize;
+    let (xs, ys): (Vec<_>, Vec<_>) = all
+        .filter(inked)
+        .map(|i| (i as u32 % side, i as u32 / side))
+        .unzip();
+    let (left, right) = (*xs.iter().min().unwrap(), *xs.iter().max().unwrap());
+    let (top, bottom) = (ys[0], ys[ys.len() - 1]);
+    let part = IntRect::from_xywh(left as i32, top as i32, right - left + 1, bottom - top + 1);
+    picture.clone_rect(part.unwrap()).unwrap()
+}
+
 fn main() {
     let out = std::env::args()
         .nth(1)
         .unwrap_or("contact_sheet.png".into());
     let still = |_| Vec2::ZERO;
+    let run = |degrees: f32| {
+        let way = Vec2::from_angle(degrees / 360.0 * TAU);
+        after(1.0, move |t| way * 420.0 * t, &[])
+    };
     let press = Event::Press(Button::Left);
-    let poses = [
+    let scroll = [0.1, 0.4, 0.7, 1.0].map(|t| (t, Event::Scroll(1)));
+    let moods = [
         after(1.0, still, &[]),
-        after(1.0, |t| Vec2::new(500.0 * t, 0.0), &[]),
-        after(1.6, |t| Vec2::from_angle(t * 4.0) * 90.0, &[]),
+        after(1.0, |t| Vec2::new(260.0 * t, 110.0 * t), &[(0.2, press)]),
+        after(1.2, |t| Vec2::new((400.0 * t).min(40.0), 0.0), &scroll),
+        after(
+            6.2,
+            |t| Vec2::new((-400.0 * t).max(-90.0), (300.0 * t).min(60.0)),
+            &[],
+        ),
+        after(
+            18.0,
+            |t| Vec2::new((-400.0 * t).max(-90.0), (200.0 * t).min(40.0)),
+            &[],
+        ),
+        after(
+            1.0,
+            |t| Vec2::new((-400.0 * t).max(-90.0), 0.0),
+            &[(0.86, press)],
+        ),
+        after(
+            1.0,
+            |t| Vec2::Y * (400.0 * t).min(90.0),
+            &[(0.8, Event::Press(Button::Right))],
+        ),
+        after(1.2, still, &scroll),
         after(1.0, |t| Vec2::new(-2400.0 * t, 900.0 * t), &[]),
-        after(1.0, still, &[(0.9, press)]),
-        after(1.0, |t| Vec2::new(200.0 * t, -90.0 * t), &[(0.2, press)]),
-        after(1.0, still, &[(0.8, Event::Press(Button::Right))]),
-        after(6.2, still, &[]),
-        after(18.0, still, &[]),
         after(18.1, |t| Vec2::X * if t > 18.0 { 4.0 } else { 0.0 }, &[]),
     ];
+    let headings = [
+        0.0, 35.0, 90.0, 145.0, 180.0, 215.0, 250.0, 270.0, 290.0, 325.0,
+    ]
+    .map(run);
     let coats = ["gray", "white", "brown", "black", "cream"];
-    let backdrops = [(238, 240, 244), (40, 42, 54)];
+    let model = run(30.0);
 
-    let cell = (CELL * SCALE) as u32;
-    let columns = poses.len() as u32 / 2;
-    let mut sheet = Pixmap::new(cell * columns, cell * 5).unwrap();
-    let mut tile = Pixmap::new(cell, cell).unwrap();
-    let mut put = |pet: &Pet, coat: &str, column: u32, row: u32, (r, g, b)| {
-        // Centre on the body rather than on the nose.
-        let origin = pet.nose() - Vec2::splat(CELL * 0.5) + pet.lean() * 32.0;
-        draw(
-            pet,
-            &coat.parse::<Coat>().unwrap(),
-            &mut tile.as_mut(),
-            origin,
-            SCALE,
-        );
-        let mut cell_map = Pixmap::new(cell, cell).unwrap();
-        cell_map.fill(Color::from_rgba8(r, g, b, 255));
+    let pictures = (moods.iter().map(|pet| (pet, "gray")))
+        .chain(headings.iter().map(|pet| (pet, "gray")))
+        .chain(coats.iter().map(|coat| (&model, *coat)));
+    let mut sheet = Pixmap::new(CELL * COLUMNS, CELL * 5).unwrap();
+    let light = Color::from_rgba8(238, 240, 244, 255);
+    let dark = Color::from_rgba8(40, 42, 54, 255);
+    for (i, (pet, coat)) in pictures.enumerate() {
+        let (column, row) = (i as u32 % COLUMNS, i as u32 / COLUMNS);
+        let mut cell = Pixmap::new(CELL, CELL).unwrap();
+        cell.fill(if row < 3 || (row == 4 && column % 2 == 0) {
+            light
+        } else {
+            dark
+        });
+        let picture = cut_out(pet, coat);
+        let middle = |length: u32| (CELL as i32 - length as i32) / 2;
         let (paint, id) = (PixmapPaint::default(), Transform::identity());
-        cell_map.draw_pixmap(0, 0, tile.as_ref(), &paint, id, None);
-        let (x, y) = ((column * cell) as i32, (row * cell) as i32);
-        sheet.draw_pixmap(x, y, cell_map.as_ref(), &paint, id, None);
-    };
-    for (i, pet) in poses.iter().enumerate() {
-        let (column, row) = (i as u32 % columns, i as u32 / columns);
-        put(pet, "gray", column, row, backdrops[0]);
-        put(pet, "gray", column, row + 2, backdrops[1]);
-    }
-    for (i, coat) in coats.iter().enumerate() {
-        put(&poses[2], coat, i as u32, 4, backdrops[i % 2]);
+        let (x, y) = (middle(picture.width()), middle(picture.height()));
+        cell.draw_pixmap(x, y, picture.as_ref(), &paint, id, None);
+        let (x, y) = ((column * CELL) as i32, (row * CELL) as i32);
+        sheet.draw_pixmap(x, y, cell.as_ref(), &paint, id, None);
     }
     sheet.save_png(&out).unwrap();
     println!("{out}");

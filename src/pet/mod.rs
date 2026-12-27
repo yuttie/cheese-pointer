@@ -1,15 +1,18 @@
 //! Simulation of the mouse.
 //!
-//! Seen from above, the animal is a chain that hangs off the tip of its nose:
-//! nose, neck, rump, then the tail. Moving the nose drags everything behind it,
-//! which is what makes it turn and swing without any key-framed animation.
+//! The animal is a chain that lies on the ground and hangs off the tip of its
+//! nose: nose, neck, rump, then the tail. Moving the nose drags everything
+//! behind it, which is what makes it turn and swing without any key frames.
 //!
-//! Positions are in logical pixels in whatever global space the caller uses.
+//! Callers give and get positions on the screen, in logical pixels of whatever
+//! global space they use. Inside, everything is on the ground that the camera
+//! looks down on; heights only matter to the renderer.
 
 mod particles;
 
 pub use particles::{Kind as ParticleKind, Particle};
 
+use crate::camera;
 use glam::Vec2;
 use particles::Rng;
 use std::f32::consts::TAU;
@@ -93,6 +96,8 @@ pub struct Pet {
     rng: Rng,
     clock: f32,
 
+    /// The tip of the nose on the screen. All other positions are on the ground.
+    tip: Vec2,
     pub(crate) nose: Vec2,
     pub(crate) neck: Vec2,
     pub(crate) rump: Vec2,
@@ -126,7 +131,9 @@ impl Pet {
     pub fn new(settings: Settings, at: Vec2) -> Self {
         let s = settings.size;
         // Start out like an ordinary pointer: nose to the upper left.
-        let back = Vec2::new(1.0, 1.35).normalize();
+        let back = Vec2::new(1.0, 1.2).normalize();
+        let tip = at;
+        let at = camera::to_ground(at);
         let neck = at + back * HEAD_LENGTH * s;
         let rump = neck + back * BODY_LENGTH * s;
         let tail = std::array::from_fn(|i| rump + back * (i as f32) * TAIL_SEGMENT * s);
@@ -134,6 +141,7 @@ impl Pet {
             settings,
             rng: Rng::new(0x9e37_79b9),
             clock: 0.0,
+            tip,
             nose: at,
             neck,
             rump,
@@ -215,11 +223,12 @@ impl Pet {
 
     fn move_nose(&mut self, cursor: Vec2, dt: f32) {
         if self.settings.role == Role::Pointer {
-            self.nose = cursor;
+            self.tip = cursor;
+            self.nose = camera::to_ground(cursor);
             return;
         }
         let s = self.settings.size;
-        let away = cursor - self.nose;
+        let away = camera::to_ground(cursor) - self.nose;
         let distance = away.length();
         let limit = if self.chasing {
             COMPANION_STOP
@@ -231,6 +240,7 @@ impl Pet {
             let gap = distance - COMPANION_STOP * s * 0.9;
             let step = (gap * 7.0).clamp(90.0 * s, 2600.0) * dt;
             self.nose += away / distance * step.min(gap.max(0.0));
+            self.tip = camera::to_screen(self.nose);
         }
     }
 
@@ -407,13 +417,9 @@ impl Pet {
         Self::reach(&self.settings)
     }
 
-    pub fn nose(&self) -> Vec2 {
-        self.nose
-    }
-
-    /// Unit vector from the nose towards the rump.
-    pub fn lean(&self) -> Vec2 {
-        (self.rump - self.nose).normalize_or(Vec2::Y)
+    /// The tip of the nose on the screen.
+    pub fn tip(&self) -> Vec2 {
+        self.tip
     }
 
     pub fn is_carrying(&self) -> bool {

@@ -40,7 +40,7 @@ fn the_nose_is_always_exactly_at_the_cursor() {
         let t = i as f32 * 0.05;
         let cursor = Vec2::new(500.0 + 400.0 * t.cos(), 500.0 + 300.0 * (t * 1.7).sin());
         pet.update(FRAME, cursor, &[]);
-        assert_eq!(pet.nose(), cursor);
+        assert_eq!(pet.tip(), cursor);
         assert_intact(&pet);
     }
 }
@@ -78,7 +78,7 @@ fn it_falls_asleep_and_wakes_with_a_start() {
     assert_eq!(pet.mood(), Mood::Asleep);
     assert!(pet.bend().abs() > 1.4, "curled up, but bent {}", pet.bend());
     assert!(pet.particles().iter().any(|p| p.kind == ParticleKind::Z));
-    assert_eq!(pet.nose(), here);
+    assert_eq!(pet.tip(), here);
     assert_intact(&pet);
 
     pet.update(FRAME, here + Vec2::X * 3.0, &[]);
@@ -117,11 +117,11 @@ fn a_companion_runs_up_to_the_cursor_and_stops_short() {
     let mut pet = pet(Role::Companion);
     let cursor = Vec2::new(1500.0, 200.0);
     run(&mut pet, 4.0, cursor);
-    let distance = pet.nose().distance(cursor);
-    assert!((15.0..=COMPANION_START).contains(&distance), "{distance}");
-    let rested = pet.nose();
+    let distance = pet.tip().distance(cursor);
+    assert!((12.0..=COMPANION_START).contains(&distance), "{distance}");
+    let rested = pet.tip();
     run(&mut pet, 1.0, cursor);
-    assert_eq!(pet.nose(), rested);
+    assert_eq!(pet.tip(), rested);
 }
 
 #[test]
