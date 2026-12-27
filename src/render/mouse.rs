@@ -680,11 +680,11 @@ impl Model {
             blend: 0.0,
             contour: Some(edge),
         };
-        // Held crosswise in the mouth: blunt at one end, pointed at the other.
-        let outline = [(-1.5, -7.0), (-1.5, 6.5), (6.0, 4.5), (6.0, -2.0)];
-        let place =
-            |(ahead, side): (f32, f32), up: f32| self.on_head(NOSE + Vec3::new(ahead, side, up));
-        let (low, high) = (-3.8, 0.8);
+        // Held crosswise in the mouth, below the nose and not ahead of it. The
+        // nose is what the user points with, so it has to stay in sight.
+        let outline = [(8.8, -5.9), (8.8, 5.6), (14.0, 4.2), (14.0, -2.6)];
+        let place = |(ahead, side): (f32, f32), up: f32| self.on_head(Vec3::new(ahead, side, up));
+        let (low, high) = (-7.2, -3.4);
         let mut face = |corners: [Vec3; 4], light: f32| {
             let color = mix(edge, plain(CHEESE), light);
             let [a, b, c, d] = corners.map(|at| Corner {
@@ -709,8 +709,16 @@ impl Model {
                 std::array::from_fn(|i| ball(place(outline[i % 4], up), 0.3, plain(CHEESE)));
             sculpt.limb(&corners, flesh);
         }
-        for (ahead, side, r) in [(2.4, 3.2, 1.3), (4.0, 0.0, 0.9), (0.4, -3.6, 1.1)] {
-            let hole = ball(place((ahead, side), high), r * self.head_scale, edge);
+        for (ahead, side, up, r) in [
+            (12.2, 3.0, high, 1.2),
+            (12.8, -1.4, high, 0.8),
+            (10.3, -3.9, high, 1.0),
+            (14.0, 1.9, -5.1, 1.0),
+            (14.0, -1.0, -5.9, 0.7),
+            (11.0, 5.1, -5.2, 1.0),
+            (11.0, -4.6, -5.2, 1.0),
+        ] {
+            let hole = ball(place((ahead, side), up), r * self.head_scale, edge);
             sculpt.tint(Tint {
                 from: hole,
                 to: hole,
