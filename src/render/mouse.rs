@@ -55,9 +55,10 @@ const JAW: [(Vec3, f32); 2] = [
 const EYE_AT: Vec3 = Vec3::new(9.0, 3.8, 1.1);
 const EYE_RADIUS: f32 = 1.7;
 const EAR_ROOT: Vec3 = Vec3::new(2.8, 4.5, 4.7);
-const EAR_LENGTH: f32 = 11.6;
+/// Two thirds of the head, as on a real mouse.
+const EAR_LENGTH: f32 = 9.4;
 /// Of its skin when laid flat.
-const EAR_HALF_WIDTH: f32 = 6.6;
+const EAR_HALF_WIDTH: f32 = 5.35;
 
 /// What melts into what.
 const FUR: u8 = 0;
