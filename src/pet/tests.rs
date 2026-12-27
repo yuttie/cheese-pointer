@@ -195,33 +195,67 @@ fn the_tail_trails_calmly() {
     );
 }
 
-#[test]
-fn it_throws_its_hips_around_to_lash_its_tail_and_returns() {
-    let strike = (lash::TIME * lash::STRIKE / FRAME.as_secs_f32()) as usize;
-    // Once, and again before it is back.
-    for presses in [&[0][..], &[0, strike + 3]] {
-        let mut pet = pet(Role::Pointer);
-        let here = Vec2::new(800.0, 500.0);
-        for i in (0..60).rev() {
-            pet.update(FRAME, here - Vec2::X * i as f32 * 5.0, &[]);
-        }
-        let before = [pet.neck, pet.rump];
-        let mut last = pet.rump;
-        for frame in 0..presses[presses.len() - 1] + 60 {
-            let press = [Event::Press(Button::Middle)];
-            let events = presses.contains(&frame).then_some(&press[..]);
-            pet.update(FRAME, here, events.unwrap_or_default());
-            assert_eq!(pet.tip(), here);
-            assert_intact(&pet);
-            assert!(pet.rump.distance(last) < 12.0, "it jumps in frame {frame}");
-            last = pet.rump;
-            if frame == strike {
-                // Towards the viewer.
-                assert!(pet.rump.y > before[1].y + 15.0);
-            }
-        }
-        assert_eq!(pet.lash, 0.0);
-        assert!(pet.neck.distance(before[0]) < 0.1);
-        assert!(pet.rump.distance(before[1]) < 0.1);
+/// Clicks the wheel at the start of each of the `presses` and runs until the mouse
+/// is at rest. Calls `check` for every frame.
+fn lash_tail(presses: &[usize], mut check: impl FnMut(&Pet, usize)) {
+    let mut pet = pet(Role::Pointer);
+    let here = Vec2::new(800.0, 500.0);
+    for i in (0..60).rev() {
+        pet.update(FRAME, here - Vec2::X * i as f32 * 5.0, &[]);
     }
+    run(&mut pet, 0.3, here);
+    let before = pet.spine(Vec2::ZERO);
+    for frame in 0..presses[presses.len() - 1] + 100 {
+        let press = [Event::Press(Button::Middle)];
+        let events = presses.contains(&frame).then_some(&press[..]);
+        pet.update(FRAME, here, events.unwrap_or_default());
+        assert_eq!(pet.tip(), here);
+        assert_intact(&pet);
+        check(&pet, frame);
+    }
+    assert_eq!(pet.lash, 0.0);
+    assert_eq!(pet.spine(pet.thrown()), before);
+}
+
+const STRIKE_FRAME: usize = (lash::TIME * lash::STRIKE * 60.0) as usize;
+
+#[test]
+fn it_throws_its_hips_around_to_lash_its_tail() {
+    // Once, and again before it is back.
+    for presses in [&[0][..], &[0, STRIKE_FRAME + 3]] {
+        let mut last = None;
+        let mut strikes = 0;
+        lash_tail(presses, |pet, frame| {
+            let [neck, rump] = pet.spine(pet.thrown());
+            let step = rump.distance(last.unwrap_or(rump));
+            assert!(step < 13.0, "it jumps by {step} in frame {frame}");
+            last = Some(rump);
+            // Towards the viewer.
+            strikes += usize::from(rump.y > neck.y + 20.0 && pet.lash_progress() < lash::STRIKE);
+        });
+        assert!(strikes >= presses.len(), "{strikes}");
+    }
+}
+
+#[test]
+fn its_feet_do_not_slide_when_it_lashes_its_tail() {
+    let mut last = [None; 2];
+    let mut steps = [0; 2];
+    lash_tail(&[0, STRIKE_FRAME + 3], |pet, frame| {
+        let [_, rump] = pet.spine(pet.thrown());
+        let (forefeet, hind_feet) = pet.stance();
+        assert_eq!(forefeet, Vec2::ZERO);
+        for (i, foot) in hind_feet.into_iter().enumerate() {
+            let [_, stand] = pet.spine(foot.thrown);
+            let (stood, lift) = last[i].unwrap_or((stand, 0.0));
+            if foot.lift == 0.0 && lift == 0.0 {
+                assert!(stand.distance(stood) < 0.01, "it slides in frame {frame}");
+            }
+            steps[i] += usize::from(foot.lift > 0.0 && lift == 0.0);
+            last[i] = Some((stand, foot.lift));
+            let away = stand.distance(rump);
+            assert!(away < 16.0, "{away} is out of reach in frame {frame}");
+        }
+    });
+    assert_eq!(steps, [6, 6]);
 }

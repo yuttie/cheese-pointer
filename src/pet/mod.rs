@@ -123,6 +123,7 @@ pub struct Pet {
     /// The tip of the nose on the screen. All other positions are on the ground.
     tip: Vec2,
     pub(crate) nose: Vec2,
+    /// These two are without what [`Pet::spine`] adds.
     pub(crate) neck: Vec2,
     pub(crate) rump: Vec2,
     pub(crate) tail: [Vec2; TAIL_JOINTS],
@@ -146,10 +147,8 @@ pub struct Pet {
 
     /// Which side the tail comes from, as a factor. 0 is over the back.
     lash_side: f32,
-    /// How far the body is turned and bent by throwing the tail, and how far it
-    /// was when that began.
-    thrown: Vec2,
-    thrown_from: Vec2,
+    /// Whether it has been asked to do so once more.
+    lash_again: bool,
 
     /// 0 is no wheel, 1 is a mouse inside a wheel; `wheel_left` counts down.
     wheel: f32,
@@ -193,8 +192,7 @@ impl Pet {
             poke: 0.0,
             lash: 0.0,
             lash_side: 0.0,
-            thrown: Vec2::ZERO,
-            thrown_from: Vec2::ZERO,
+            lash_again: false,
             chomp: 0.0,
             squeak: 0.0,
             startle: 0.0,
@@ -305,17 +303,11 @@ impl Pet {
             },
             Event::Press(Button::Right) => self.squeak = 0.45,
             Event::Press(Button::Middle) => {
-                self.lash = lash::TIME;
-                self.thrown_from = self.thrown;
-                self.lash_side = if self.wheel > 0.0 {
-                    // It has neither the room nor a firm stand.
-                    0.0
-                } else if self.nose.x < self.rump.x {
-                    // The side that is closer to the viewer.
-                    -1.0
+                if self.lash == 0.0 {
+                    self.start_lash();
                 } else {
-                    1.0
-                };
+                    self.lash_again = true;
+                }
             },
             Event::Release(_) => {},
             Event::Scroll(_) => {
@@ -379,27 +371,64 @@ impl Pet {
         (self.neck - self.rump).angle_to(self.nose - self.neck)
     }
 
-    /// Moves the body to throw the tail. In the end it is back where it was.
-    fn update_lash(&mut self, dt: f32) {
-        if self.lash == 0.0 {
-            return;
-        }
-        self.lash = (self.lash - dt).max(0.0);
-        let now = 1.0 - self.lash / lash::TIME;
-        let wanted = self.lash_side * Vec2::new(lash::turn(now), lash::bend(now))
-            + self.thrown_from * lash::left_over(now);
+    fn start_lash(&mut self) {
+        self.lash = lash::TIME;
+        // The side that is closer to the viewer.
+        self.lash_side = if self.nose.x < self.rump.x { -1.0 } else { 1.0 };
+        // There is no room for the body in the wheel.
+        self.lash_side *= f32::from(self.wheel == 0.0);
+    }
 
-        // The other way round, as the body is behind the nose.
-        let turn = Vec2::from_angle(self.thrown.x - wanted.x);
-        for joint in [&mut self.neck, &mut self.rump] {
-            *joint = self.nose + turn.rotate(*joint - self.nose);
+    fn update_lash(&mut self, dt: f32) {
+        // If it has to strike again, it hurries to get back into its place.
+        let hurry = if self.lash_again { 2.5 } else { 1.0 };
+        self.lash = (self.lash - hurry * dt).max(0.0);
+        if self.lash == 0.0 && self.lash_again {
+            self.lash_again = false;
+            self.start_lash();
         }
-        let unbent = self.bend() - self.thrown.y;
-        let limit = MAX_BEND.max(unbent.abs());
-        let bend = (unbent + wanted.y).clamp(-limit, limit);
-        let turn = Vec2::from_angle(self.bend() - bend);
-        self.rump = self.neck + turn.rotate(self.rump - self.neck);
-        self.thrown = Vec2::new(wanted.x, bend - unbent);
+    }
+
+    fn lash_progress(&self) -> f32 {
+        1.0 - self.lash / lash::TIME
+    }
+
+    /// How far the body is [thrown](lash::throw) now.
+    fn thrown(&self) -> Vec2 {
+        lash::throw(self.lash_progress()) * (1.0 - 0.6 * self.hurry())
+    }
+
+    /// How far the body is thrown for the places where the forefeet and the hind
+    /// feet stand, those on the left first.
+    fn stance(&self) -> (Vec2, [lash::Footing; 2]) {
+        // It braces itself against the ground, but not when it is running.
+        let (thrown, hurry) = (self.thrown(), self.hurry());
+        let hind = [-1.0, 1.0].map(|side| {
+            let foot = lash::hind_foot(self.lash_progress(), side == self.lash_side);
+            lash::Footing {
+                thrown: foot.thrown.lerp(thrown, hurry),
+                ..foot
+            }
+        });
+        // They reach less far, so they have to follow sooner.
+        (thrown * (2.0 * hurry).min(1.0), hind)
+    }
+
+    /// From 0 to 1, where it is running rather than walking.
+    fn hurry(&self) -> f32 {
+        ((self.speed / self.settings.size - 60.0) / 190.0).clamp(0.0, 1.0)
+    }
+
+    /// Where the neck and the rump are when the body is [thrown](lash::throw).
+    pub(crate) fn spine(&self, thrown: Vec2) -> [Vec2; 2] {
+        let thrown = thrown * self.lash_side * (1.0 - self.wheel);
+        let bend = self.bend();
+        let limit = MAX_BEND.max(bend.abs());
+        let more = (bend + thrown.y).clamp(-limit, limit) - bend;
+        // The other way round, as the body is behind the nose.
+        let turn = |angle: f32, v: Vec2| Vec2::from_angle(-angle).rotate(v);
+        let neck = self.nose + turn(thrown.x, self.neck - self.nose);
+        [neck, neck + turn(thrown.x + more, self.rump - self.neck)]
     }
 
     fn update_spine(&mut self, dt: f32) {
@@ -427,11 +456,12 @@ impl Pet {
 
     fn update_tail(&mut self, dt: f32) {
         let s = self.settings.size;
-        let back = (self.rump - self.neck).normalize_or(Vec2::Y);
+        let [neck, rump] = self.spine(self.thrown());
+        let back = (rump - neck).normalize_or(Vec2::Y);
         let side = back.perp();
         let resting = (1.0 - self.gait.going) * (1.0 - self.curl);
 
-        self.tail[0] = self.rump + back * 2.0 * s;
+        self.tail[0] = rump + back * 2.0 * s;
         let mut along = back;
         let mut previous = back;
         for i in 1..TAIL_JOINTS {
@@ -546,14 +576,18 @@ impl Pet {
     /// Everything the renderer needs that is not a position.
     pub(crate) fn pose(&self) -> Pose {
         let asleep = self.mood() == Mood::Asleep;
+        let (forefeet, hind_feet) = self.stance();
         Pose {
             clock: self.clock,
             gait: self.gait,
 
             curl: self.curl,
             poke: 1.0 - self.poke / POKE,
-            lash: 1.0 - self.lash / lash::TIME,
+            lash: self.lash_progress(),
             lash_side: self.lash_side,
+            thrown: self.thrown(),
+            forefeet,
+            hind_feet,
             chomp: pulse(self.chomp, 0.26),
             squeak: 1.0 - self.squeak / 0.45,
             squeaking: self.squeak > 0.0,
@@ -577,6 +611,10 @@ pub(crate) struct Pose {
     /// The same for lashing the tail.
     pub lash: f32,
     pub lash_side: f32,
+    /// See [`Pet::thrown`] and [`Pet::stance`].
+    pub thrown: Vec2,
+    pub forefeet: Vec2,
+    pub hind_feet: [lash::Footing; 2],
     pub chomp: f32,
     /// Progress from 0 to 1.
     pub squeak: f32,
