@@ -143,7 +143,7 @@ fn merge(args: Args, file: File) -> Result<Config> {
     let (wheel, stand) = (args.wheel.or(file.wheel), args.stand.or(file.stand));
     config.look.wheel =
         WheelColors::new(wheel.as_deref(), stand.as_deref()).map_err(anyhow::Error::msg)?;
-    if args.cheese || file.cheese == Some(true) {
+    if args.cheese || (file.cheese == Some(true) && !args.follow) {
         config.settings.role = Role::CheeseHunter;
     } else if args.follow || file.follow == Some(true) {
         config.settings.role = Role::Companion;
@@ -192,6 +192,21 @@ mod tests {
         assert_eq!(role("", true), Role::CheeseHunter);
         assert_eq!(role("follow = true", true), Role::CheeseHunter);
         assert_eq!(role("cheese = true", false), Role::CheeseHunter);
+    }
+
+    #[test]
+    fn following_on_the_command_line_wins_over_cheese_in_the_file() {
+        let role = |cheese: bool| {
+            let args = Args {
+                follow: true,
+                cheese,
+                ..Args::default()
+            };
+            let file = toml::from_str("cheese = true").unwrap();
+            merge(args, file).unwrap().settings.role
+        };
+        assert_eq!(role(false), Role::Companion);
+        assert_eq!(role(true), Role::CheeseHunter);
     }
 
     #[test]
