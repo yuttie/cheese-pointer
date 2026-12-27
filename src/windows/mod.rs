@@ -8,6 +8,7 @@
 
 mod listener;
 mod overlay;
+mod tray;
 
 use crate::config::{Args, Config};
 use anyhow::{Context, Result, bail};
@@ -15,10 +16,11 @@ use cheese_pointer::pet::{Event, Pet, Role};
 use cheese_pointer::render::Look;
 use clap::Parser;
 use glam::Vec2;
+use listener::{Listener, Notice};
 use overlay::Overlay;
 use std::process::ExitCode;
 use std::ptr::{null, null_mut};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, POINT};
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
@@ -154,14 +156,17 @@ fn run(mut config: Config) -> Result<()> {
         scale,
         updated: Instant::now(),
         drawn: None,
-        events: listener::listen()?,
+        listener: Listener::start(config.look)?,
         inputs: Vec::new(),
+        paused: false,
+        ended: false,
     };
-    loop {
+    while !app.ended {
         overlay::answer_messages();
         app.tick()?;
         app.wait()?;
     }
+    Ok(())
 }
 
 /// Two mice would chase the same cursor.
@@ -198,9 +203,11 @@ struct App {
     scale: f32,
     updated: Instant,
     drawn: Option<Instant>,
-    events: Receiver<Event>,
+    listener: Listener,
     /// What the pet does not know of yet.
     inputs: Vec<Event>,
+    paused: bool,
+    ended: bool,
 }
 
 impl App {
@@ -209,9 +216,14 @@ impl App {
         let now = Instant::now();
         let elapsed = now - self.updated;
         self.updated = now;
+        while let Ok(notice) = self.listener.notices.try_recv() {
+            self.notice(notice);
+        }
+        if self.paused {
+            return Ok(());
+        }
         self.cursor = cursor().unwrap_or(self.cursor);
         self.adapt_scale();
-        self.inputs.extend(self.events.try_iter());
         self.pet
             .update(elapsed, self.cursor / self.scale, &self.inputs);
         self.inputs.clear();
@@ -241,15 +253,30 @@ impl App {
         }
     }
 
+    fn notice(&mut self, notice: Notice) {
+        match notice {
+            Notice::Input(event) if !self.paused => self.inputs.push(event),
+            Notice::Input(_) => {},
+            Notice::Pause(paused) => {
+                self.paused = paused;
+                self.inputs.clear();
+                if paused {
+                    self.overlay.hide();
+                }
+            },
+            Notice::Quit => self.ended = true,
+        }
+    }
+
     /// Returns when it is time for the next tick.
     fn wait(&mut self) -> Result<()> {
-        if self.pet.frame_budget().is_none() {
+        if !self.paused && self.pet.frame_budget().is_none() {
             unsafe { DwmFlush() };
             std::thread::sleep(SHORTEST_FRAME.saturating_sub(self.updated.elapsed()));
             return Ok(());
         }
-        match self.events.recv_timeout(POLL) {
-            Ok(event) => self.inputs.push(event),
+        match self.listener.notices.recv_timeout(POLL) {
+            Ok(notice) => self.notice(notice),
             Err(RecvTimeoutError::Timeout) => {},
             Err(RecvTimeoutError::Disconnected) => bail!("Nobody listens to the buttons any more."),
         }

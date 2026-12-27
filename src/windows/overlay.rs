@@ -17,10 +17,10 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DispatchMessageW, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ULW_ALPHA, UpdateLayeredWindow, WM_CLOSE,
-    WM_DPICHANGED, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT,
+    DefWindowProcW, DispatchMessageW, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, SW_HIDE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, ULW_ALPHA,
+    UpdateLayeredWindow, WM_CLOSE, WM_DPICHANGED, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 /// The number of dots per inch that Windows calls a scale of 100 %.
@@ -59,7 +59,7 @@ pub fn answer_messages() {
 pub struct Overlay {
     window: HWND,
     canvas: Option<Canvas>,
-    /// `None` before it is shown.
+    /// `None` while it is hidden.
     raised: Option<Instant>,
 }
 
@@ -118,6 +118,12 @@ impl Overlay {
             self.raised = Some(Instant::now());
         }
         Ok(())
+    }
+
+    /// Hides the mouse until it is drawn again.
+    pub fn hide(&mut self) {
+        unsafe { ShowWindow(self.window, SW_HIDE) };
+        self.raised = None;
     }
 }
 

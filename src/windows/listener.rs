@@ -1,12 +1,18 @@
-//! Hears of the buttons and the wheel, whatever window they are used in.
+//! Hears of all that the user does: of the buttons and the wheel, whatever window they
+//! are used in, and of the icon next to the clock.
 //!
-//! This is raw input rather than a hook. Every movement of the cursor has to wait
-//! for a hook, on the whole system, whereas raw input only gets a copy.
+//! It has a thread of its own, so that the mouse does not freeze while the menu of the
+//! icon is open.
+//!
+//! The buttons come from raw input rather than from a hook. Every movement of the cursor
+//! has to wait for a hook, on the whole system, whereas raw input only gets a copy.
 
-use super::{check, create_window};
+use super::tray::{self, Choice, Tray};
+use super::{check, create_window, wide};
 use anyhow::{Context, Result};
 use cheese_pointer::pet::{Button, Event};
-use std::cell::OnceCell;
+use cheese_pointer::render::Look;
+use std::cell::{Cell, OnceCell};
 use std::ptr::null_mut;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -18,38 +24,76 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DispatchMessageW, GetMessageW, GetSystemMetrics, MSG,
     RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP, RI_MOUSE_MIDDLE_BUTTON_DOWN,
     RI_MOUSE_MIDDLE_BUTTON_UP, RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP,
-    RI_MOUSE_WHEEL, SM_SWAPBUTTON, WM_INPUT,
+    RI_MOUSE_WHEEL, RegisterWindowMessageW, SM_SWAPBUTTON, WM_CLOSE, WM_INPUT, WM_LBUTTONUP,
+    WM_RBUTTONUP,
 };
 
-/// Starts to listen, in a thread of its own.
-pub fn listen() -> Result<Receiver<Event>> {
-    let (events, received) = channel();
-    let (report, ready) = channel();
-    std::thread::spawn(move || {
-        EVENTS
-            .with(|cell| cell.set(events))
-            .expect("the thread is new");
-        let result = register();
-        let failed = result.is_err();
-        if report.send(result).is_err() || failed {
-            return;
-        }
-        let mut message = MSG::default();
-        while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
-            unsafe { DispatchMessageW(&message) };
-        }
-    });
-    ready.recv().context("cannot listen to the buttons")??;
-    Ok(received)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Input(Event),
+    Pause(bool),
+    Quit,
+}
+
+pub struct Listener {
+    pub notices: Receiver<Notice>,
+    window: HWND,
+}
+
+impl Listener {
+    pub fn start(look: Look) -> Result<Self> {
+        let (sender, notices) = channel();
+        let (report, ready) = channel();
+        std::thread::spawn(move || {
+            // A handle may go to another thread, but its type does not tell.
+            let result = open(sender, &look).map(|window| window as usize);
+            let failed = result.is_err();
+            if report.send(result).is_err() || failed {
+                return;
+            }
+            let mut message = MSG::default();
+            while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
+                unsafe { DispatchMessageW(&message) };
+            }
+        });
+        let window = ready.recv().context("cannot listen to the buttons")??;
+        Ok(Self {
+            notices,
+            window: window as HWND,
+        })
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        tray::remove(self.window);
+    }
 }
 
 thread_local! {
-    static EVENTS: OnceCell<Sender<Event>> = const { OnceCell::new() };
+    static STATE: OnceCell<State> = const { OnceCell::new() };
 }
 
-/// Has Windows send all input of all mice to a window that nobody sees.
-fn register() -> Result<()> {
+struct State {
+    notices: Sender<Notice>,
+    tray: Tray,
+    paused: Cell<bool>,
+    /// The message that says that there is a new taskbar.
+    new_taskbar: u32,
+}
+
+/// Has Windows send everything to a window that nobody sees.
+fn open(notices: Sender<Notice>, look: &Look) -> Result<HWND> {
     let window = create_window("cheese-pointer listener", 0, Some(answer))?;
+    let state = State {
+        notices,
+        tray: Tray::new(window, look)?,
+        paused: Cell::new(false),
+        new_taskbar: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
+    };
+    state.tray.show();
+    STATE.with(|cell| cell.set(state).ok().expect("the thread is new"));
+
     let mice = RAWINPUTDEVICE {
         // A mouse on the page of generic desktop controls.
         usUsagePage: 1,
@@ -60,7 +104,59 @@ fn register() -> Result<()> {
     };
     let size = size_of::<RAWINPUTDEVICE>() as u32;
     let registered = unsafe { RegisterRawInputDevices(&mice, 1, size) };
-    check(registered != 0, "cannot listen to the buttons")
+    if let Err(e) = check(registered != 0, "cannot listen to the buttons") {
+        tray::remove(window);
+        return Err(e);
+    }
+    Ok(window)
+}
+
+impl State {
+    /// Returns whether that was all there is to do about the message.
+    fn hear(&self, message: u32, lparam: LPARAM) -> bool {
+        match message {
+            WM_INPUT => {
+                let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+                if let Some((flags, turned)) = raw_buttons(lparam as HRAWINPUT) {
+                    events(flags, turned, swapped).for_each(|e| self.tell(Notice::Input(e)));
+                }
+                // Windows wants to clean up.
+                false
+            },
+            tray::TOUCHED => {
+                if matches!(lparam as u32, WM_LBUTTONUP | WM_RBUTTONUP) {
+                    self.ask();
+                }
+                true
+            },
+            // This is how `taskkill` asks a program to end.
+            WM_CLOSE => {
+                self.tell(Notice::Quit);
+                true
+            },
+            _ if message == self.new_taskbar => {
+                self.tray.show();
+                true
+            },
+            _ => false,
+        }
+    }
+
+    fn ask(&self) {
+        match self.tray.ask(self.paused.get()) {
+            Some(Choice::Pause) => {
+                self.paused.set(!self.paused.get());
+                self.tell(Notice::Pause(self.paused.get()));
+            },
+            Some(Choice::Quit) => self.tell(Notice::Quit),
+            None => {},
+        }
+    }
+
+    fn tell(&self, notice: Notice) {
+        // Nobody receives it when the program is about to end.
+        let _ = self.notices.send(notice);
+    }
 }
 
 unsafe extern "system" fn answer(
@@ -69,16 +165,10 @@ unsafe extern "system" fn answer(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if message == WM_INPUT {
-        let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
-        if let Some((flags, data)) = raw_buttons(lparam as HRAWINPUT) {
-            EVENTS.with(|sender| {
-                for event in events(flags, data, swapped) {
-                    // Nobody receives it when the program is about to end.
-                    let _ = sender.get().map(|sender| sender.send(event));
-                }
-            });
-        }
+    // There is no state yet while the window is being created.
+    let done = STATE.with(|state| (state.get()).is_some_and(|s| s.hear(message, lparam)));
+    if done {
+        return 0;
     }
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
