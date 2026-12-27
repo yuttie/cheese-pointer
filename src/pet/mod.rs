@@ -530,11 +530,11 @@ impl Pet {
         let body = (self.neck - self.rump).normalize_or(head);
 
         let limit = MAX_BEND + (CURLED_BEND - MAX_BEND) * self.curl;
-        let mut bend = body.angle_to(head).clamp(-limit, limit);
+        let mut bend = body.angle_to(head);
         if self.curl > 0.0 && self.mood() == Mood::Asleep {
-            bend += (self.curl_side * CURLED_BEND - bend) * self.curl * 0.12;
+            bend += (self.curl_side * CURLED_BEND - bend) * self.curl * ease(7.7, dt);
         }
-        bend *= 1.0 - into_wheel;
+        let bend = bend.clamp(-limit, limit) * (1.0 - into_wheel);
         let body = Vec2::from_angle(-bend).rotate(head);
         self.rump = self.neck - body * self.build.trunk * s;
     }
@@ -688,6 +688,7 @@ impl Pet {
     pub(crate) fn pose(&self) -> Pose {
         let asleep = self.mood() == Mood::Asleep;
         let [forefeet, hind_feet] = self.stance();
+        let startle = self.startle / 0.55;
         Pose {
             clock: self.clock,
             gait: self.gait,
@@ -703,7 +704,8 @@ impl Pet {
             chomp: pulse(self.chomp, 0.26),
             squeak: 1.0 - self.squeak / 0.45,
             squeaking: self.squeak > 0.0,
-            startle: self.startle / 0.55,
+            startle,
+            jolt: startle * ((1.0 - startle) / 0.12).min(1.0),
             // It starts and stops gently.
             groom: self.groom * self.groom * (3.0 - 2.0 * self.groom),
             eyes_shut: asleep || (self.clock % 3.7) < 0.12,
@@ -735,6 +737,8 @@ pub(crate) struct Pose {
     pub squeak: f32,
     pub squeaking: bool,
     pub startle: f32,
+    /// The same for the body, which takes a moment to react.
+    pub jolt: f32,
     /// See [`Pet::groom`].
     pub groom: f32,
     pub eyes_shut: bool,

@@ -342,7 +342,7 @@ impl Model {
             // It looks straight ahead, but when it runs away, it raises its head
             // just enough to keep the nose in sight.
             pitch: (0.14 + 0.25 * (-head.forward.y).max(0.0)) * (1.0 - pose.curl),
-            swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.startle,
+            swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.jolt,
         };
         // Throwing the tail moves the head away from there.
         model.nose = model.on_head(NOSE) - head.at.extend(0.0);
@@ -578,7 +578,7 @@ impl Model {
             contour: None,
         };
         let center = self.on_head(at);
-        let r = EYE_RADIUS * self.head_scale * (1.0 + 0.25 * pose.startle);
+        let r = EYE_RADIUS * self.head_scale * (1.0 + 0.25 * pose.jolt);
         let socket = ball(center, r + 0.3, palette.outline);
         if pose.eyes_shut {
             let outward = self.head_direction(Vec3::new(0.0, at.y.signum(), 0.35).normalize());
@@ -618,7 +618,7 @@ impl Model {
 
         let twitch = 0.12 * (pose.clock * 1.3 + side).sin().powi(9);
         // Ears fold back when running fast and when asleep.
-        let fold = pose.ears_back.max(0.5 * pose.curl) - 0.3 * pose.startle + twitch;
+        let fold = pose.ears_back.max(0.5 * pose.curl) - 0.3 * pose.jolt + twitch;
         // When its back is turned, it lays them along its neck. Otherwise the
         // viewer would look right down the nearer one, as into an open mouth.
         let away = (-2.0 * self.spine.head.forward.y).clamp(0.0, 1.0);
