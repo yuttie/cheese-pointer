@@ -1,7 +1,7 @@
 //! The wheel that the mouse runs in while the user scrolls.
 
 use super::canvas::{Canvas, disc};
-use super::{Facing, fade, rgb};
+use super::{Facing, brightness, fade, from_hex, mix, rgb};
 use crate::camera::{nearness, project};
 use crate::pet::{Build, WHEEL_RADIUS};
 use glam::Vec3;
@@ -14,11 +14,75 @@ const GAP: f32 = 2.5;
 const RUNGS: usize = 14;
 const SPOKES: usize = 5;
 
-const FRAME: Color = rgb(245, 146, 58);
-const FRAME_EDGE: Color = rgb(122, 60, 16);
-const RUNG: Color = rgb(255, 233, 207);
-const STAND: Color = rgb(74, 168, 168);
-const STAND_EDGE: Color = rgb(22, 78, 82);
+/// The colours that have a name, each with the stand that goes with such a wheel.
+const COLORS: [(&str, Color, &str); 10] = [
+    ("orange", rgb(245, 146, 58), "teal"),
+    ("blue", rgb(93, 173, 226), "red"),
+    ("yellow", rgb(247, 203, 69), "blue"),
+    ("mint", rgb(92, 201, 160), "pink"),
+    ("pink", rgb(244, 143, 177), "purple"),
+    ("purple", rgb(155, 131, 220), "yellow"),
+    ("red", rgb(230, 90, 80), "white"),
+    ("teal", rgb(74, 168, 168), "orange"),
+    ("cream", rgb(246, 226, 184), "orange"),
+    ("white", rgb(241, 241, 244), "red"),
+];
+
+/// The colours of the wheel, all derived from those of its frame and its stand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelColors {
+    frame: Color,
+    frame_edge: Color,
+    rung: Color,
+    stand: Color,
+    stand_edge: Color,
+}
+
+impl WheelColors {
+    /// Each is a name or `#rrggbb`. Without a frame, it is orange, and without a
+    /// stand, it gets one that goes with the frame.
+    pub fn new(frame: Option<&str>, stand: Option<&str>) -> Result<Self, String> {
+        let frame = frame.unwrap_or("orange");
+        let matching = COLORS.iter().find(|(name, ..)| *name == frame);
+        let stand = stand.unwrap_or(matching.map_or("white", |(.., stand)| *stand));
+        let (frame, stand) = (color(frame)?, color(stand)?);
+        Ok(Self {
+            frame,
+            frame_edge: edge(frame),
+            rung: mix(frame, Color::WHITE, 0.78),
+            stand,
+            stand_edge: edge(stand),
+        })
+    }
+}
+
+impl Default for WheelColors {
+    fn default() -> Self {
+        Self::new(None, None).expect("the default colours have names")
+    }
+}
+
+fn color(text: &str) -> Result<Color, String> {
+    let named = COLORS.iter().find(|(name, ..)| *name == text);
+    named
+        .map(|(_, color, _)| *color)
+        .or_else(|| from_hex(text))
+        .ok_or_else(|| {
+            let names = COLORS.map(|(name, ..)| name).join(", ");
+            format!("`{text}` is not {names} or a #rrggbb colour")
+        })
+}
+
+/// The outline of something of this colour, darker but not duller. What is dark
+/// itself gets a light one, or it could not be seen on a dark page.
+fn edge(color: Color) -> Color {
+    if brightness(color) < 0.2 {
+        return mix(color, Color::WHITE, 0.62);
+    }
+    let deep = |channel: f32| 0.5 * channel * channel;
+    let [r, g, b] = [color.red(), color.green(), color.blue()].map(deep);
+    Color::from_rgba(r, g, b, 1.0).expect("every channel is below 1")
+}
 
 pub struct Wheel {
     /// On the ground below the hub, looking the way the mouse runs.
@@ -93,29 +157,29 @@ impl Wheel {
     }
 
     /// Draws those that are in front of the mouse, or the others.
-    fn rungs(&self, canvas: &mut Canvas, in_front: bool) {
+    fn rungs(&self, canvas: &mut Canvas, colors: &WheelColors, in_front: bool) {
         let mouse = nearness(self.base.point(0.0, 0.0, 10.0));
         for i in 0..RUNGS {
             let angle = i as f32 / RUNGS as f32 * TAU;
             // Those that it stands on are a little closer than its middle.
             if (nearness(self.on_rim(angle, 0.0)) > mouse + 6.0) == in_front {
                 let ends = [-HALF_WIDTH, HALF_WIDTH].map(|side| self.on_rim(angle, side));
-                self.bar(canvas, ends, 1.5, RUNG, FRAME_EDGE);
+                self.bar(canvas, ends, 1.5, colors.rung, colors.frame_edge);
             }
         }
     }
 
-    fn hoop(&self, canvas: &mut Canvas, side: f32) {
+    fn hoop(&self, canvas: &mut Canvas, colors: &WheelColors, side: f32) {
         let rim = self.rim(side, WHEEL_RADIUS);
-        canvas.stroke(&rim, 4.6, fade(FRAME_EDGE, self.presence));
-        canvas.stroke(&rim, 2.8, fade(FRAME, self.presence));
+        canvas.stroke(&rim, 4.6, fade(colors.frame_edge, self.presence));
+        canvas.stroke(&rim, 2.8, fade(colors.frame, self.presence));
         let shine = fade(Color::WHITE, 0.45 * self.presence);
         canvas.stroke(&self.rim(side, WHEEL_RADIUS + 0.5), 0.8, shine);
     }
 }
 
 /// Everything that the mouse is in front of.
-pub fn draw_behind(canvas: &mut Canvas, wheel: &Wheel) {
+pub fn draw_behind(canvas: &mut Canvas, wheel: &Wheel, colors: &WheelColors) {
     let shadow = disc(
         wheel.base.point(0.0, 0.0, 0.0),
         wheel.base.direction(WHEEL_RADIUS * 0.8, 0.0).extend(0.0),
@@ -128,22 +192,22 @@ pub fn draw_behind(canvas: &mut Canvas, wheel: &Wheel) {
     let hub = wheel.point(0.0, outside, 0.0);
     for ahead in [-20.0, 20.0] {
         let foot = wheel.base.point(ahead, outside, 1.0);
-        wheel.bar(canvas, [hub, foot], 3.0, STAND, STAND_EDGE);
+        wheel.bar(canvas, [hub, foot], 3.0, colors.stand, colors.stand_edge);
     }
-    wheel.hoop(canvas, back);
+    wheel.hoop(canvas, colors, back);
     for i in 0..SPOKES {
         let end = wheel.on_rim(i as f32 / SPOKES as f32 * TAU, back);
         let middle = wheel.point(0.0, back, 0.0);
-        wheel.bar(canvas, [middle, end], 1.4, FRAME, FRAME_EDGE);
+        wheel.bar(canvas, [middle, end], 1.4, colors.frame, colors.frame_edge);
     }
     let cap = project(wheel.point(0.0, back, 0.0));
-    canvas.dot(cap, 4.0, fade(STAND_EDGE, wheel.presence));
-    canvas.dot(cap, 3.0, fade(STAND, wheel.presence));
-    wheel.rungs(canvas, false);
+    canvas.dot(cap, 4.0, fade(colors.stand_edge, wheel.presence));
+    canvas.dot(cap, 3.0, fade(colors.stand, wheel.presence));
+    wheel.rungs(canvas, colors, false);
 }
 
 /// The open side, which the mouse is seen through, and what is before the mouse.
-pub fn draw_in_front(canvas: &mut Canvas, wheel: &Wheel) {
-    wheel.rungs(canvas, true);
-    wheel.hoop(canvas, -wheel.back * HALF_WIDTH);
+pub fn draw_in_front(canvas: &mut Canvas, wheel: &Wheel, colors: &WheelColors) {
+    wheel.rungs(canvas, colors, true);
+    wheel.hoop(canvas, colors, -wheel.back * HALF_WIDTH);
 }

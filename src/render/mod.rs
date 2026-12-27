@@ -18,6 +18,14 @@ use canvas::Canvas;
 use glam::{Vec2, Vec3};
 use std::str::FromStr;
 use tiny_skia::{Color, PixmapMut, Transform};
+pub use wheel::WheelColors;
+
+/// All the colours that the user can choose.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    pub coat: Coat,
+    pub wheel: WheelColors,
+}
 
 /// The colours of one animal, all derived from its fur.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,11 +38,13 @@ pub struct Coat {
 
 impl Coat {
     pub fn from_fur(r: u8, g: u8, b: u8) -> Self {
-        let fur = Color::from_rgba8(r, g, b, 255);
-        let light = 0.299 * fur.red() + 0.587 * fur.green() + 0.114 * fur.blue();
+        Self::from_color(rgb(r, g, b))
+    }
+
+    fn from_color(fur: Color) -> Self {
         // The outline has to separate the fur from a background of any colour,
         // so dark fur gets a light one.
-        let outline = if light > 0.35 {
+        let outline = if brightness(fur) > 0.35 {
             mix(fur, rgb(38, 28, 40), 0.78)
         } else {
             mix(fur, Color::WHITE, 0.62)
@@ -59,21 +69,16 @@ impl FromStr for Coat {
 
     fn from_str(name: &str) -> Result<Self, String> {
         let hex = match name {
-            "gray" | "grey" => "bcb8c6",
-            "white" => "f6f1ea",
-            "brown" => "b0835a",
-            "black" => "3a3740",
-            "cream" => "ecd2a4",
-            other => other.strip_prefix('#').unwrap_or(""),
+            "gray" | "grey" => "#bcb8c6",
+            "white" => "#f6f1ea",
+            "brown" => "#b0835a",
+            "black" => "#3a3740",
+            "cream" => "#ecd2a4",
+            other => other,
         };
-        let valid = hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit());
-        let value = valid.then(|| u32::from_str_radix(hex, 16).ok()).flatten();
-        let [_, r, g, b] = value
-            .ok_or_else(|| {
-                format!("`{name}` is not gray, white, brown, black, cream or a #rrggbb colour")
-            })?
-            .to_be_bytes();
-        Ok(Self::from_fur(r, g, b))
+        from_hex(hex).map(Self::from_color).ok_or_else(|| {
+            format!("`{name}` is not gray, white, brown, black, cream or a #rrggbb colour")
+        })
     }
 }
 
@@ -85,6 +90,19 @@ const INK: Color = rgb(52, 44, 66);
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     // SAFETY: a u8 divided by 255 is within 0..=1.
     unsafe { Color::from_rgba_unchecked(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0) }
+}
+
+fn from_hex(text: &str) -> Option<Color> {
+    let hex = text.strip_prefix('#')?;
+    let valid = hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    let value = valid.then(|| u32::from_str_radix(hex, 16).ok()).flatten()?;
+    let [_, r, g, b] = value.to_be_bytes();
+    Some(rgb(r, g, b))
+}
+
+/// From 0 to 1, as the eye sees it.
+fn brightness(color: Color) -> f32 {
+    0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()
 }
 
 fn fade(mut color: Color, alpha: f32) -> Color {
@@ -105,7 +123,7 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 
 /// Clears `target` and draws the pet into it. `origin` is the logical position
 /// of the buffer's top left corner, and `scale` its pixels per logical pixel.
-pub fn draw(pet: &Pet, coat: &Coat, target: &mut PixmapMut, origin: Vec2, scale: f32) {
+pub fn draw(pet: &Pet, look: &Look, target: &mut PixmapMut, origin: Vec2, scale: f32) {
     target.fill(Color::TRANSPARENT);
     let size = pet.settings().size;
     let pose = pet.pose();
@@ -125,11 +143,11 @@ pub fn draw(pet: &Pet, coat: &Coat, target: &mut PixmapMut, origin: Vec2, scale:
     let mut canvas = Canvas::new(target, view);
 
     if pose.wheel > 0.0 {
-        wheel::draw_behind(&mut canvas, &model.wheel);
+        wheel::draw_behind(&mut canvas, &model.wheel, &look.wheel);
     }
-    model.draw(&mut canvas, coat, &pose);
+    model.draw(&mut canvas, &look.coat, &pose);
     if pose.wheel > 0.0 {
-        wheel::draw_in_front(&mut canvas, &model.wheel);
+        wheel::draw_in_front(&mut canvas, &model.wheel, &look.wheel);
     }
     particles(&mut canvas, pet, &edges);
 }

@@ -16,7 +16,7 @@ use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, Interest, Mode, PostAction};
 use calloop_wayland_source::WaylandSource;
 use cheese_pointer::pet::{Event, Pet, Role};
-use cheese_pointer::render::Coat;
+use cheese_pointer::render::Look;
 use hyprland::{Hyprland, Notice};
 use overlay::Overlays;
 use std::fs::File;
@@ -47,7 +47,7 @@ pub fn run(config: Config) -> Result<()> {
         handle,
         hyprland,
         hide_cursor: config.settings.role == Role::Pointer,
-        coat: config.coat,
+        look: config.look,
         pet,
         inputs: Vec::new(),
         updated: Instant::now(),
@@ -129,7 +129,7 @@ pub struct App {
     handle: QueueHandle<App>,
     hyprland: Hyprland,
     hide_cursor: bool,
-    coat: Coat,
+    look: Look,
     pet: Pet,
     inputs: Vec<Event>,
     updated: Instant,
@@ -176,7 +176,7 @@ impl App {
     }
 
     fn draw(&mut self) {
-        match self.overlays.draw(&self.pet, &self.coat, &self.handle) {
+        match self.overlays.draw(&self.pet, &self.look, &self.handle) {
             Ok(false) => {},
             Ok(true) => {
                 let now = Instant::now();

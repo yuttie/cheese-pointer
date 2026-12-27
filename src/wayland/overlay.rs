@@ -3,7 +3,7 @@
 use super::{App, NAMESPACE};
 use anyhow::{Context, Result};
 use cheese_pointer::pet::Pet;
-use cheese_pointer::render::{self, Coat};
+use cheese_pointer::render::{self, Look};
 use glam::{IVec2, Vec2};
 use smithay_client_toolkit::compositor::{
     CompositorHandler, CompositorState, FrameCallbackData, Region,
@@ -159,7 +159,7 @@ impl Overlays {
 
     /// Shows the pet wherever it is now. Returns whether anything was submitted,
     /// in which case a frame callback will follow.
-    pub fn draw(&mut self, pet: &Pet, coat: &Coat, qh: &QueueHandle<App>) -> Result<bool> {
+    pub fn draw(&mut self, pet: &Pet, look: &Look, qh: &QueueHandle<App>) -> Result<bool> {
         let mut submitted = false;
         for view in &mut self.views {
             let nose = pet.tip() - view.position.as_vec2();
@@ -178,7 +178,7 @@ impl Overlays {
                 .context("the buffer does not have the size of the picture")?;
             render::draw(
                 pet,
-                coat,
+                look,
                 &mut pixmap,
                 (tile.corner + view.position).as_vec2(),
                 view.scale as f32 / SCALE_UNIT as f32,

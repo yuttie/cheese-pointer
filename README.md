@@ -54,6 +54,9 @@ size = 1.0         # 0.5 to 6
 head = 0.32        # its share of the length, 0.28 (grown up) to 0.45 (cartoon)
 plumpness = 0.5    # 0 (slim) to 1 (as round as a hamster)
 fur = "gray"       # gray, white, brown, black, cream or "#rrggbb"
+wheel = "orange"   # orange, blue, yellow, mint, pink, purple, red, teal, cream,
+                   # white or "#rrggbb"
+stand = "teal"     # the same colours; if left out, one that goes with the wheel
 sleep_after = 20   # seconds
 follow = false     # true: keep the normal cursor, the mouse runs after it
 ```

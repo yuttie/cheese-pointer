@@ -2,7 +2,7 @@
 //! without a compositor: `cargo run --example contact_sheet -- sheet.png`
 
 use cheese_pointer::pet::{Button, Event, Pet, Settings};
-use cheese_pointer::render::{Coat, draw};
+use cheese_pointer::render::{Look, draw};
 use glam::Vec2;
 use std::f32::consts::TAU;
 use std::time::Duration;
@@ -37,14 +37,12 @@ fn cut_out(pet: &Pet, coat: &str) -> Pixmap {
     let reach = pet.reach();
     let side = (2.0 * reach * SCALE) as u32;
     let mut picture = Pixmap::new(side, side).unwrap();
+    let look = Look {
+        coat: coat.parse().unwrap(),
+        ..Look::default()
+    };
     let origin = pet.tip() - Vec2::splat(reach);
-    draw(
-        pet,
-        &coat.parse::<Coat>().unwrap(),
-        &mut picture.as_mut(),
-        origin,
-        SCALE,
-    );
+    draw(pet, &look, &mut picture.as_mut(), origin, SCALE);
     let inked = |i: &usize| picture.pixels()[*i].alpha() > 0;
     let all = 0..(side * side) as usize;
     let (xs, ys): (Vec<_>, Vec<_>) = all

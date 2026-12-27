@@ -38,12 +38,31 @@ fn coats_are_parsed_by_name_and_by_hex() {
 }
 
 /// Draws the pet with just enough room around it, the nose in the middle.
+#[test]
+fn every_wheel_has_a_stand_that_stands_out() {
+    let names = [
+        "orange", "blue", "yellow", "mint", "pink", "purple", "red", "teal", "cream", "white",
+    ];
+    for name in names {
+        let colors = WheelColors::new(Some(name), None).unwrap();
+        assert_ne!(colors, WheelColors::new(Some(name), Some(name)).unwrap());
+        assert!(WheelColors::new(None, Some(name)).is_ok());
+    }
+    let orange = WheelColors::new(Some("orange"), Some("teal")).unwrap();
+    assert_eq!(WheelColors::default(), orange);
+    assert!(WheelColors::new(Some("#5dade2"), None).is_ok());
+    for bad in ["", "beige", "#fff", "5dade2", "#gggggg"] {
+        assert!(WheelColors::new(Some(bad), None).is_err(), "{bad}");
+        assert!(WheelColors::new(None, Some(bad)).is_err(), "{bad}");
+    }
+}
+
 fn picture(pet: &Pet, scale: f32) -> Pixmap {
     let reach = pet.reach().ceil();
     let origin = pet.tip() - Vec2::splat(reach);
     let side = (2.0 * reach * scale) as u32;
     let mut pixmap = Pixmap::new(side, side).unwrap();
-    draw(pet, &Coat::default(), &mut pixmap.as_mut(), origin, scale);
+    draw(pet, &Look::default(), &mut pixmap.as_mut(), origin, scale);
     pixmap
 }
 

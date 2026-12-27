@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use cheese_pointer::pet::{Role, Settings};
-use cheese_pointer::render::Coat;
+use cheese_pointer::render::{Look, WheelColors};
 use clap::Parser;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use std::time::Duration;
 /// Turns your mouse pointer into an actual mouse.
 ///
 /// Options given here override ~/.config/cheese-pointer/config.toml, which accepts
-/// the same names: size, head, plumpness, fur, sleep_after and follow.
+/// the same names: size, head, plumpness, fur, wheel, stand, sleep_after and follow.
 #[derive(Parser, Debug, Default)]
 #[command(version)]
 pub struct Args {
@@ -31,6 +31,16 @@ pub struct Args {
     /// gray, white, brown, black, cream or a colour such as "#c08040"
     #[arg(long, value_name = "COLOUR")]
     fur: Option<String>,
+
+    /// The wheel to scroll with: orange, blue, yellow, mint, pink, purple, red, teal,
+    /// cream, white or a colour such as "#c08040"
+    #[arg(long, value_name = "COLOUR")]
+    wheel: Option<String>,
+
+    /// The stand of the wheel, in the same colours; one that goes with the wheel if
+    /// not given
+    #[arg(long, value_name = "COLOUR")]
+    stand: Option<String>,
 
     /// Seconds without any movement until the mouse falls asleep
     #[arg(long, value_name = "SECONDS")]
@@ -52,6 +62,8 @@ struct File {
     head: Option<f32>,
     plumpness: Option<f32>,
     fur: Option<String>,
+    wheel: Option<String>,
+    stand: Option<String>,
     sleep_after: Option<f32>,
     follow: Option<bool>,
 }
@@ -59,7 +71,7 @@ struct File {
 #[derive(Debug, Default)]
 pub struct Config {
     pub settings: Settings,
-    pub coat: Coat,
+    pub look: Look,
 }
 
 impl Config {
@@ -120,8 +132,11 @@ fn merge(args: Args, file: File) -> Result<Config> {
         config.settings.sleep_after = Duration::from_secs_f32(seconds);
     }
     if let Some(fur) = args.fur.or(file.fur) {
-        config.coat = fur.parse().map_err(anyhow::Error::msg)?;
+        config.look.coat = fur.parse().map_err(anyhow::Error::msg)?;
     }
+    let (wheel, stand) = (args.wheel.or(file.wheel), args.stand.or(file.stand));
+    config.look.wheel =
+        WheelColors::new(wheel.as_deref(), stand.as_deref()).map_err(anyhow::Error::msg)?;
     if args.follow || file.follow == Some(true) {
         config.settings.role = Role::Companion;
     }
@@ -134,19 +149,24 @@ mod tests {
 
     #[test]
     fn the_command_line_wins_over_the_file() {
-        let file =
-            toml::from_str("size = 2\nhead = 0.4\nplumpness = 1\nfur = \"white\"\nfollow = true")
-                .unwrap();
+        let file = toml::from_str(
+            "size = 2\nhead = 0.4\nplumpness = 1\nfur = \"white\"\nwheel = \"mint\"\n\
+             stand = \"cream\"\nfollow = true",
+        )
+        .unwrap();
         let args = Args {
             size: Some(1.5),
             plumpness: Some(0.0),
+            wheel: Some("#ff8000".into()),
             ..Args::default()
         };
         let config = merge(args, file).unwrap();
         assert_eq!(config.settings.size, 1.5);
         assert_eq!(config.settings.head, 0.4);
         assert_eq!(config.settings.plumpness, 0.0);
-        assert_eq!(config.coat, "white".parse().unwrap());
+        assert_eq!(config.look.coat, "white".parse().unwrap());
+        let wheel = WheelColors::new(Some("#ff8000"), Some("cream"));
+        assert_eq!(config.look.wheel, wheel.unwrap());
         assert_eq!(config.settings.role, Role::Companion);
     }
 
@@ -162,6 +182,8 @@ mod tests {
             "plumpness = 1.1",
             "sleep_after = 0",
             "sleep_after = inf",
+            "wheel = \"beige\"",
+            "stand = \"#12345\"",
         ] {
             let file = toml::from_str(line).unwrap();
             assert!(merge(Args::default(), file).is_err(), "{line} was accepted");
