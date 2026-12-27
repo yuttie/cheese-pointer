@@ -9,6 +9,8 @@
 use crate::camera::{height, nearness, project, unproject};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::ops::Range;
+use std::sync::Mutex;
+use std::thread::Builder;
 use tiny_skia::{Path, PathBuilder, PixmapMut, PremultipliedColorU8, Rect, Transform};
 
 /// Red, green and blue from 0 to 1.
@@ -216,13 +218,15 @@ impl Sculpt {
             );
             self.expose(film).develop(rows, stride);
         };
-        let mut bands = rows.chunks_mut(height * stride).enumerate();
-        let first = bands.next();
+        let left = Mutex::new(rows.chunks_mut(height * stride).enumerate());
+        let next = || left.lock().expect("no thread panics here").next();
+        let work = || std::iter::from_fn(next).for_each(draw);
         std::thread::scope(|threads| {
-            for band in bands {
-                threads.spawn(move || draw(band));
+            for _ in 1..bands {
+                // If there can be no more threads, the others do its share.
+                let _ = Builder::new().spawn_scoped(threads, work);
             }
-            first.map(draw);
+            work();
         });
     }
 
