@@ -1,6 +1,6 @@
 use super::mouse::{Model, lash};
 use super::*;
-use crate::camera::{nearness, project};
+use crate::camera::project;
 use crate::pet::lash::STRIKE;
 use crate::pet::{Button, Event, Settings, TAIL_JOINTS};
 use glam::Vec3;
@@ -283,7 +283,7 @@ fn it_does_not_hit_its_own_head_with_its_tail() {
 }
 
 #[test]
-fn the_wheel_turns_the_way_the_page_moves() {
+fn the_floor_of_the_wheel_moves_with_the_page() {
     for way in [1, -1] {
         let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
         let mut wheel = |frames: usize| {
@@ -296,10 +296,10 @@ fn the_wheel_turns_the_way_the_page_moves() {
         };
         let (before, after) = (wheel(60), wheel(1));
         let hub = (before.on_rim(0.0, 0.0) + before.on_rim(PI, 0.0)) / 2.0;
-        // What faces the viewer, and not what is seen through the wheel.
+        // Only the lower half, which the mouse runs on.
         let moved: Vec<f32> = (0..100)
             .map(|i| i as f32 / 100.0 * TAU)
-            .filter(|angle| nearness(before.on_rim(*angle, 0.0)) > nearness(hub))
+            .filter(|angle| before.on_rim(*angle, 0.0).z < hub.z)
             .map(|angle| [&before, &after].map(|wheel| project(wheel.on_rim(angle, 0.0)).y))
             .map(|[before, after]| after - before)
             .collect();

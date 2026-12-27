@@ -160,7 +160,7 @@ fn scrolling_puts_it_into_a_wheel_for_a_while() {
 }
 
 #[test]
-fn it_runs_the_way_the_page_moves() {
+fn it_runs_to_where_the_user_scrolls() {
     let here = Vec2::new(500.0, 500.0);
     for start in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
         let mut pet = pet(Role::Pointer);
@@ -176,8 +176,7 @@ fn it_runs_the_way_the_page_moves() {
             }
             assert!(pet.wheel() > 0.9);
             let heading = (pet.nose - pet.neck).normalize();
-            // Scrolling down moves the page up.
-            assert!(heading.y * (way as f32) < -0.5, "{way}: {heading}");
+            assert!(heading.y * way as f32 > 0.5, "{way}: {heading}");
             // It turns the short way.
             let last = side.replace(heading.x.signum());
             assert!(last.is_none_or(|last| last == heading.x.signum()));

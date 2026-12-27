@@ -57,7 +57,7 @@ const WHEEL_STAY: f32 = 0.9;
 const WHEEL_SPEED: f32 = 9.5;
 /// A nose faster than this, in ground pixels per second, leaves the wheel.
 const WHEEL_ESCAPE: f32 = 320.0;
-/// In the wheel the mouse runs up or down the screen, but this far turned from
+/// In the wheel the mouse runs down or up the screen, but this far turned from
 /// the side, in radians. Seen from the front or from behind, a wheel is only a strip,
 /// and its rim would hide the face.
 const WHEEL_YAW: f32 = 0.7;
@@ -203,7 +203,7 @@ impl Pet {
             wheel_left: 0.0,
             wheel_angle: 0.0,
             wheel_speed: 0.0,
-            wheel_heading: Vec2::from_angle(-WHEEL_YAW),
+            wheel_heading: Vec2::from_angle(WHEEL_YAW),
             held_from: None,
             carrying: false,
             particles: Vec::new(),
@@ -318,9 +318,9 @@ impl Pet {
                     let side = if self.nose.x > self.neck.x { 1.0 } else { -1.0 };
                     self.wheel_heading.x = side * WHEEL_YAW.cos();
                 }
-                // The page moves up when the user scrolls down, and the side of the
-                // wheel that the user sees moves the way the mouse runs.
-                self.wheel_heading.y = -way.signum() as f32 * WHEEL_YAW.sin();
+                // It runs to where the user is going. The floor of the wheel moves the
+                // other way then, along with the page, as if the wheel stood on it.
+                self.wheel_heading.y = way.signum() as f32 * WHEEL_YAW.sin();
                 self.wheel_left = WHEEL_STAY;
             },
         }
