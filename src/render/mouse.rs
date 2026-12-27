@@ -12,8 +12,9 @@ use super::sculpt::{Ball, Corner, Flesh, Rgb, Sculpt, Tint, mix};
 use super::wheel::Wheel;
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project};
+use crate::pet::lash::{STRIKE, hop};
 use crate::pet::{Build, Pet, Pose, TAIL_JOINTS};
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
 
@@ -85,7 +86,7 @@ struct Poke {
 }
 
 /// The mouse has struck when this much of the poke is over.
-const STRIKE: f32 = 0.33;
+const POKED: f32 = 0.33;
 
 impl Poke {
     fn at(progress: f32) -> Self {
@@ -98,7 +99,7 @@ impl Poke {
         let (from, to, t) = match progress {
             t @ ..0.2 => (REST, BACK, smooth(t / 0.2)),
             // It gets faster and faster until it hits.
-            t @ ..STRIKE => (BACK, HIT, ((t - 0.2) / (STRIKE - 0.2)).powi(2)),
+            t @ ..POKED => (BACK, HIT, ((t - 0.2) / (POKED - 0.2)).powi(2)),
             t @ ..0.5 => (HIT, HIT, t),
             t => (HIT, REST, smooth(((t - 0.5) / 0.5).min(1.0))),
         };
@@ -115,45 +116,55 @@ const fn poke(ahead: f32, up: f32, nod: f32) -> Poke {
     Poke { ahead, up, nod }
 }
 
-/// The tail has struck when this much of the lash is over.
-pub(super) const LASHED: f32 = 0.35;
-
-/// Swings the tail over the back until its tip strikes `target`, and back again.
-pub(super) fn lash(rest: [Vec3; TAIL_JOINTS], target: Vec3, progress: f32) -> [Vec3; TAIL_JOINTS] {
-    /// The arc over the back, in radians. It is high enough not to touch it.
-    const ARC: f32 = 3.2;
+/// Swings the tail towards `out` and around, by an `arc` in radians, until its tip
+/// strikes `target`, and back again.
+pub(super) fn lash(
+    rest: [Vec3; TAIL_JOINTS],
+    target: Vec3,
+    out: Vec3,
+    arc: f32,
+    progress: f32,
+) -> [Vec3; TAIL_JOINTS] {
+    /// The body moves before the tail does.
+    const START: f32 = 0.14;
     /// How much later the tip moves than the root, which makes it a lash.
     const LAG: f32 = 0.1;
+    /// It goes back when this much is over.
+    const BACK: f32 = 0.52;
+    const LINKS: f32 = (TAIL_JOINTS - 1) as f32;
     if progress >= 1.0 {
         return rest;
     }
-    const LINKS: f32 = (TAIL_JOINTS - 1) as f32;
     let way = target - rest[0];
-    let ahead = way.xy().normalize_or(Vec2::NEG_Y);
-    let bend = ARC / LINKS;
+    let ahead = way.normalize_or(Vec3::NEG_Y);
+    let out = out.reject_from_normalized(ahead).normalize_or(Vec3::Z);
+    let aside = ahead.cross(out);
     // A tail is only as long as the body, so it has to stretch.
-    let link = way.length() * (bend / 2.0).sin() / (ARC / 2.0).sin();
-    // Angles are from the ground behind, over the zenith, to the ground ahead.
-    let first = PI - way.z.atan2(way.xy().length()) - ARC / 2.0;
+    let link = way.length() * (arc / LINKS / 2.0).sin() / (arc / 2.0).sin();
 
     let mut tail = rest;
     for i in 1..TAIL_JOINTS {
         let along = (i as f32 - 0.5) / LINKS;
-        let swing = |t: f32| t * t * (3.0 - 2.0 * t);
-        let up = ((progress - LAG * along) / (LASHED - LAG)).clamp(0.0, 1.0);
-        let down = ((progress + LAG * along - 0.55) / (1.0 - 0.55)).clamp(0.0, 1.0);
+        let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+        let up = ((progress - START - LAG * along) / (STRIKE - START - LAG)).clamp(0.0, 1.0);
+        let down = ((progress + LAG * along - BACK) / (1.0 - BACK)).clamp(0.0, 1.0);
         // It gets faster and faster until it strikes.
-        let raised = up.powf(1.6) * (1.0 - swing(down));
+        let swung = up.powf(1.6) * (1.0 - smooth(down));
 
         let lying = rest[i] - rest[i - 1];
-        let flat = lying.xy();
-        let mix = |a: f32, b: f32| a + (b - a) * raised;
-        let angle = mix(lying.z.atan2(flat.length()), first + ARC * along);
+        let mix = |a: f32, b: f32| a + (b - a) * swung;
+        // Angles are from behind, over `out`, to the target.
+        let angle = mix(
+            lying.dot(out).atan2(-lying.dot(ahead)),
+            PI + arc * (along - 0.5),
+        );
+        let tilt = (lying.dot(aside) / lying.length()).clamp(-1.0, 1.0).asin() * (1.0 - swung);
         // It only stretches when it is about to strike.
-        let length = lying.length() + (link - lying.length()) * raised.powi(3);
-        let back = flat.normalize_or(-ahead).lerp(-ahead, raised);
-        let (sin, cos) = angle.sin_cos();
-        tail[i] = tail[i - 1] + (back.normalize_or(-ahead) * cos).extend(sin) * length;
+        let length = lying.length() + (link - lying.length()) * swung.powi(3);
+        let way = (out * angle.sin() - ahead * angle.cos()) * tilt.cos() + aside * tilt.sin();
+        tail[i] = tail[i - 1] + way * length;
+        // The rest lies on the ground.
+        tail[i].z = tail[i].z.max(0.9);
     }
     tail
 }
@@ -178,6 +189,8 @@ pub struct Model {
     poke: Poke,
     /// How far a poke has moved the neck.
     lean: Vec3,
+    /// How far the hind legs are off the ground to throw the tail.
+    hop: f32,
 }
 
 /// The colours of the coat as the sculpture needs them.
@@ -259,6 +272,7 @@ impl Model {
             in_wheel: pose.wheel,
             poke: Poke::at(1.0),
             lean: Vec3::ZERO,
+            hop: 5.0 * hop(pose.lash) * pose.lash_side.abs(),
             squat: 1.0 - 0.14 * pose.curl,
             // It looks straight ahead, but when it runs away, it raises its head
             // just enough to keep the nose in sight.
@@ -266,7 +280,17 @@ impl Model {
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.startle,
         };
         model.nose = model.on_head(NOSE);
-        model.tail = lash(tail, model.nose, pose.lash);
+        for (i, joint) in model.tail.iter_mut().enumerate() {
+            joint.z += model.hop * (1.0 - i as f32 / 4.0).max(0.0);
+        }
+        // Over the back, the arc has to be high enough not to touch it.
+        let (out, arc) = if pose.lash_side == 0.0 {
+            (Vec3::Z, 3.2)
+        } else {
+            let side = body.forward.perp() * pose.lash_side;
+            (side.extend(0.3), 2.6)
+        };
+        model.tail = lash(model.tail, model.nose, out, arc, pose.lash);
         let neck = model.on_head(Vec3::ZERO);
         model.poke = Poke::at(pose.poke);
         model.pitch += model.poke.nod;
@@ -292,7 +316,8 @@ impl Model {
             let forward = self.head.forward.lerp(self.body.forward, t);
             (at.extend(0.0), forward.normalize_or(self.head.forward))
         };
-        let up = up * self.squat + self.in_wheel * self.wheel.floor(behind);
+        let back = ((behind - self.build.head) / self.build.trunk).clamp(0.0, 1.0);
+        let up = up * self.squat + self.in_wheel * self.wheel.floor(behind) + self.hop * back;
         at + (forward.perp() * side).extend(up)
     }
 
@@ -829,7 +854,7 @@ impl Model {
 
     /// A ring spreads from where the nose has hit.
     fn hit(&self, canvas: &mut Canvas, pose: &Pose) {
-        for (progress, strike) in [(pose.poke, STRIKE), (pose.lash, LASHED)] {
+        for (progress, strike) in [(pose.poke, POKED), (pose.lash, STRIKE)] {
             let t = (progress - strike) / (1.0 - strike);
             if !(0.0..1.0).contains(&t) {
                 continue;

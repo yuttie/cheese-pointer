@@ -1,5 +1,6 @@
-use super::mouse::{LASHED, lash};
+use super::mouse::lash;
 use super::*;
+use crate::pet::lash::STRIKE;
 use crate::pet::{Button, Event, Settings, TAIL_JOINTS};
 use glam::Vec3;
 use std::time::Duration;
@@ -91,11 +92,11 @@ fn live_through_everything(way: Vec2, settings: Settings) {
     check("biting", 20, 0.0, &[Event::Press(Button::Left)]);
     check("carrying", 20, 3.0, &[]);
     check("dropping", 20, 0.0, &[Event::Release(Button::Left)]);
-    check("lashing", 35, 0.0, &[Event::Press(Button::Middle)]);
+    check("lashing", 42, 0.0, &[Event::Press(Button::Middle)]);
     check("the wheel", 90, 0.0, &[Event::Scroll(1)]);
     check(
         "lashing in the wheel",
-        35,
+        42,
         0.0,
         &[Event::Press(Button::Middle)],
     );
@@ -227,11 +228,13 @@ fn a_lash_hits_the_hot_spot_with_the_tip_of_the_tail() {
     let straight = |i: usize| Vec3::new(-40.0 - 3.8 * i as f32, 0.0, 1.0);
     let bent = |i: usize| Vec3::new(-20.0 - 3.0 * i as f32, 25.0 + 2.0 * i as f32, 1.0);
     for rest in [std::array::from_fn(straight), std::array::from_fn(bent)] {
-        let tip = |progress: f32| lash(rest, nose, progress)[TAIL_JOINTS - 1];
-        assert!(tip(0.0).distance(rest[TAIL_JOINTS - 1]) < 0.01);
-        assert!(tip(LASHED).distance(nose) < 0.01, "{}", tip(LASHED));
-        assert!(tip(0.999).distance(rest[TAIL_JOINTS - 1]) < 0.1);
-        // Halfway up it is in the air.
-        assert!(tip(LASHED * 0.7).z > 15.0, "{}", tip(LASHED * 0.7));
+        for (out, arc) in [(Vec3::Z, 3.2), (Vec3::Y, 2.6)] {
+            let tip = |progress: f32| lash(rest, nose, out, arc, progress)[TAIL_JOINTS - 1];
+            assert!(tip(0.0).distance(rest[TAIL_JOINTS - 1]) < 0.01);
+            assert!(tip(STRIKE).distance(nose) < 0.01, "{}", tip(STRIKE));
+            assert!(tip(0.999).distance(rest[TAIL_JOINTS - 1]) < 0.1);
+            let halfway = tip(0.8 * STRIKE) - nose;
+            assert!(halfway.dot(out) > 5.0, "{halfway}");
+        }
     }
 }

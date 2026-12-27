@@ -194,3 +194,34 @@ fn the_tail_trails_calmly() {
         "it moves by {travelled} while the mouse rests"
     );
 }
+
+#[test]
+fn it_throws_its_hips_around_to_lash_its_tail_and_returns() {
+    let strike = (lash::TIME * lash::STRIKE / FRAME.as_secs_f32()) as usize;
+    // Once, and again before it is back.
+    for presses in [&[0][..], &[0, strike + 3]] {
+        let mut pet = pet(Role::Pointer);
+        let here = Vec2::new(800.0, 500.0);
+        for i in (0..60).rev() {
+            pet.update(FRAME, here - Vec2::X * i as f32 * 5.0, &[]);
+        }
+        let before = [pet.neck, pet.rump];
+        let mut last = pet.rump;
+        for frame in 0..presses[presses.len() - 1] + 60 {
+            let press = [Event::Press(Button::Middle)];
+            let events = presses.contains(&frame).then_some(&press[..]);
+            pet.update(FRAME, here, events.unwrap_or_default());
+            assert_eq!(pet.tip(), here);
+            assert_intact(&pet);
+            assert!(pet.rump.distance(last) < 12.0, "it jumps in frame {frame}");
+            last = pet.rump;
+            if frame == strike {
+                // Towards the viewer.
+                assert!(pet.rump.y > before[1].y + 15.0);
+            }
+        }
+        assert_eq!(pet.lash, 0.0);
+        assert!(pet.neck.distance(before[0]) < 0.1);
+        assert!(pet.rump.distance(before[1]) < 0.1);
+    }
+}

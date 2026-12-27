@@ -10,6 +10,7 @@
 
 mod build;
 mod gait;
+pub(crate) mod lash;
 mod particles;
 
 pub use particles::{Kind as ParticleKind, Particle};
@@ -48,9 +49,6 @@ const DRAG_THRESHOLD: f32 = 6.0;
 
 /// How long it takes to poke at something with the nose, in seconds.
 const POKE: f32 = 0.48;
-
-/// How long it takes to lash its tail at something, in seconds.
-const LASH: f32 = 0.55;
 
 /// How long the wheel stays after the last scroll event. Hyprland reports
 /// scrolling at most every 0.3 s by default, so this has to bridge that.
@@ -146,6 +144,13 @@ pub struct Pet {
     startle: f32,
     next_z: f32,
 
+    /// Which side the tail comes from, as a factor. 0 is over the back.
+    lash_side: f32,
+    /// How far the body is turned and bent by throwing the tail, and how far it
+    /// was when that began.
+    thrown: Vec2,
+    thrown_from: Vec2,
+
     /// 0 is no wheel, 1 is a mouse inside a wheel; `wheel_left` counts down.
     wheel: f32,
     wheel_left: f32,
@@ -187,6 +192,9 @@ impl Pet {
             curl_side: 1.0,
             poke: 0.0,
             lash: 0.0,
+            lash_side: 0.0,
+            thrown: Vec2::ZERO,
+            thrown_from: Vec2::ZERO,
             chomp: 0.0,
             squeak: 0.0,
             startle: 0.0,
@@ -242,13 +250,13 @@ impl Pet {
         self.update_wheel(dt);
         self.update_gait(moved, dt);
         self.update_curl(dt);
+        self.update_lash(dt);
         self.update_spine(dt);
         self.update_tail(dt);
         self.update_particles(dt);
 
         for timer in [
             &mut self.poke,
-            &mut self.lash,
             &mut self.chomp,
             &mut self.squeak,
             &mut self.startle,
@@ -296,7 +304,19 @@ impl Pet {
                 }
             },
             Event::Press(Button::Right) => self.squeak = 0.45,
-            Event::Press(Button::Middle) => self.lash = LASH,
+            Event::Press(Button::Middle) => {
+                self.lash = lash::TIME;
+                self.thrown_from = self.thrown;
+                self.lash_side = if self.wheel > 0.0 {
+                    // It has neither the room nor a firm stand.
+                    0.0
+                } else if self.nose.x < self.rump.x {
+                    // The side that is closer to the viewer.
+                    -1.0
+                } else {
+                    1.0
+                };
+            },
             Event::Release(_) => {},
             Event::Scroll(_) => {
                 if self.wheel_left == 0.0 {
@@ -357,6 +377,29 @@ impl Pet {
     /// The signed angle from the direction of the body to that of the head.
     fn bend(&self) -> f32 {
         (self.neck - self.rump).angle_to(self.nose - self.neck)
+    }
+
+    /// Moves the body to throw the tail. In the end it is back where it was.
+    fn update_lash(&mut self, dt: f32) {
+        if self.lash == 0.0 {
+            return;
+        }
+        self.lash = (self.lash - dt).max(0.0);
+        let now = 1.0 - self.lash / lash::TIME;
+        let wanted = self.lash_side * Vec2::new(lash::turn(now), lash::bend(now))
+            + self.thrown_from * lash::left_over(now);
+
+        // The other way round, as the body is behind the nose.
+        let turn = Vec2::from_angle(self.thrown.x - wanted.x);
+        for joint in [&mut self.neck, &mut self.rump] {
+            *joint = self.nose + turn.rotate(*joint - self.nose);
+        }
+        let unbent = self.bend() - self.thrown.y;
+        let limit = MAX_BEND.max(unbent.abs());
+        let bend = (unbent + wanted.y).clamp(-limit, limit);
+        let turn = Vec2::from_angle(self.bend() - bend);
+        self.rump = self.neck + turn.rotate(self.rump - self.neck);
+        self.thrown = Vec2::new(wanted.x, bend - unbent);
     }
 
     fn update_spine(&mut self, dt: f32) {
@@ -509,7 +552,8 @@ impl Pet {
 
             curl: self.curl,
             poke: 1.0 - self.poke / POKE,
-            lash: 1.0 - self.lash / LASH,
+            lash: 1.0 - self.lash / lash::TIME,
+            lash_side: self.lash_side,
             chomp: pulse(self.chomp, 0.26),
             squeak: 1.0 - self.squeak / 0.45,
             squeaking: self.squeak > 0.0,
@@ -532,6 +576,7 @@ pub(crate) struct Pose {
     pub poke: f32,
     /// The same for lashing the tail.
     pub lash: f32,
+    pub lash_side: f32,
     pub chomp: f32,
     /// Progress from 0 to 1.
     pub squeak: f32,

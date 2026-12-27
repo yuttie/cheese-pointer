@@ -14,7 +14,7 @@ corners and trails its tail.
 | click | draws back and pokes at it with its nose |
 | drag | carries a piece of cheese until you let go |
 | click the right button | squeaks |
-| click the wheel | swings its tail over its back and slaps at it |
+| click the wheel | swings its hips around and slaps at it with its tail |
 | scroll | runs in a wheel |
 | do nothing | grooms itself, then curls up and sleeps |
 
