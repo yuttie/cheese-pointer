@@ -2,7 +2,7 @@
 //! without a compositor: `cargo run --example contact_sheet -- sheet.png`
 
 use cheese_pointer::pet::{Button, Event, Pet, Settings};
-use cheese_pointer::render::{Coat, draw};
+use cheese_pointer::render::{Look, draw};
 use glam::Vec2;
 use std::f32::consts::TAU;
 use std::time::Duration;
@@ -34,17 +34,15 @@ fn after(seconds: f32, path: impl Fn(f32) -> Vec2, events: &[(f32, Event)]) -> P
 
 /// The picture of the pet without the empty space around it.
 fn cut_out(pet: &Pet, coat: &str) -> Pixmap {
-    let reach = pet.reach_now();
+    let reach = pet.reach();
     let side = (2.0 * reach * SCALE) as u32;
     let mut picture = Pixmap::new(side, side).unwrap();
+    let look = Look {
+        coat: coat.parse().unwrap(),
+        ..Look::default()
+    };
     let origin = pet.tip() - Vec2::splat(reach);
-    draw(
-        pet,
-        &coat.parse::<Coat>().unwrap(),
-        &mut picture.as_mut(),
-        origin,
-        SCALE,
-    );
+    draw(pet, &look, &mut picture.as_mut(), origin, SCALE);
     let inked = |i: &usize| picture.pixels()[*i].alpha() > 0;
     let all = 0..(side * side) as usize;
     let (xs, ys): (Vec<_>, Vec<_>) = all
@@ -85,14 +83,18 @@ fn main() {
         after(
             1.0,
             |t| Vec2::new((-400.0 * t).max(-90.0), 0.0),
-            &[(0.86, press)],
+            &[(0.77, press)],
         ),
         after(
             1.0,
             |t| Vec2::Y * (400.0 * t).min(90.0),
             &[(0.8, Event::Press(Button::Right))],
         ),
-        after(1.2, still, &scroll),
+        after(
+            1.0,
+            |t| Vec2::new((-400.0 * t).max(-90.0), 0.0),
+            &[(0.7, Event::Press(Button::Middle))],
+        ),
         after(1.0, |t| Vec2::new(-2400.0 * t, 900.0 * t), &[]),
         after(18.1, |t| Vec2::X * if t > 18.0 { 4.0 } else { 0.0 }, &[]),
     ];

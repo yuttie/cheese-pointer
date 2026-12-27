@@ -10,11 +10,12 @@ corners and trails its tail.
 
 | You | The mouse |
 |---|---|
-| move | runs, and kicks up dust when in a hurry |
-| click | takes a bite |
+| move | walks, trots or bounds, depending on the speed |
+| click | draws back and pokes at it with its nose |
 | drag | carries a piece of cheese until you let go |
-| click the right or middle button | squeaks |
-| scroll | runs in a wheel |
+| click the right button | squeaks |
+| click the wheel | swings its hips around and slaps at it with its tail |
+| scroll | runs in a wheel, down the page or up |
 | do nothing | grooms itself, then curls up and sleeps |
 
 ## Requirements
@@ -50,9 +51,15 @@ On the command line (see `cheese-pointer --help`) or in
 
 ```toml
 size = 1.0         # 0.5 to 6
+head = 0.32        # its share of the length, 0.28 (grown up) to 0.45 (cartoon)
+plumpness = 0.5    # 0 (slim) to 1 (as round as a hamster)
 fur = "gray"       # gray, white, brown, black, cream or "#rrggbb"
+wheel = "orange"   # orange, blue, yellow, mint, pink, purple, red, teal, cream,
+                   # white or "#rrggbb"
+stand = "teal"     # the same colours; if left out, one that goes with the wheel
 sleep_after = 20   # seconds
 follow = false     # true: keep the normal cursor, the mouse runs after it
+cheese = false     # true: the cursor is a piece of cheese, the mouse runs after it
 ```
 
 ## What it does to your Hyprland session
@@ -64,16 +71,16 @@ notices that its overlay has gone and undoes it by itself.
 
 ## Limitations
 
-- The mouse always looks like a mouse: the pointer shapes that programs ask for,
-  such as the text beam or resize arrows, are not shown. Use `follow` if you
-  need them.
+- The mouse always looks like a mouse, and the cheese like cheese: the pointer
+  shapes that programs ask for, such as the text beam or resize arrows, are not
+  shown. Use `follow` without `cheese` if you need them.
 - Being drawn by a program, it lags the hardware cursor by a frame or two.
 - It appears in screenshots and recordings.
 - There is no sound.
 
 ## Code
 
-`src/pet` (movement) and `src/render` (a small 3D model, drawn as vector shapes)
+`src/pet` (movement) and `src/render` (a small 3D model with its own renderer)
 are free of any windowing system; `src/wayland` drives them. A macOS port would
 add a sibling of `src/wayland`. `cargo run --example contact_sheet` draws all
 moods into a PNG.

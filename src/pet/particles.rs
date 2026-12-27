@@ -1,4 +1,4 @@
-//! Short-lived decorations: crumbs, dust and the Zs of a sleeping mouse.
+//! Short-lived decorations: crumbs and the Zs of a sleeping mouse.
 
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -6,7 +6,6 @@ use std::f32::consts::TAU;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Crumb,
-    Dust,
     Z,
 }
 
@@ -36,20 +35,6 @@ impl Particle {
         }
     }
 
-    pub(super) fn dust(at: Vec2, behind: Vec2, size: f32, rng: &mut Rng) -> Self {
-        let spread = Vec2::from_angle((rng.next() - 0.5) * 1.8);
-        let sideways = spread.rotate(behind) * (20.0 + rng.next() * 40.0);
-        Self {
-            kind: Kind::Dust,
-            at: at.extend(2.0 * size),
-            radius: (2.0 + rng.next() * 2.0) * size,
-            velocity: sideways.extend(12.0) * size,
-            gravity: 0.0,
-            age: 0.0,
-            lifetime: 0.4 + rng.next() * 0.25,
-        }
-    }
-
     pub(super) fn z(at: Vec2, size: f32, rng: &mut Rng) -> Self {
         Self {
             kind: Kind::Z,
@@ -70,9 +55,6 @@ impl Particle {
             // Bounce once or twice, then lie still.
             self.at.z = self.radius;
             self.velocity *= Vec3::new(0.5, 0.5, -0.35);
-        }
-        if self.kind == Kind::Dust {
-            self.velocity *= (-5.0 * dt).exp();
         }
     }
 

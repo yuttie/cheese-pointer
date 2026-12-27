@@ -28,7 +28,25 @@ pub fn to_screen(ground: Vec2) -> Vec2 {
     project(ground.extend(0.0))
 }
 
+/// The point at another height that is seen at the same place on the screen.
+pub fn seen_at(point: Vec3, height: f32) -> Vec3 {
+    let y = point.y + (height - point.z) * COS / SIN;
+    Vec3::new(point.x, y, height)
+}
+
 /// Larger is closer to the viewer.
 pub fn nearness(point: Vec3) -> f32 {
     point.dot(TO_VIEWER)
+}
+
+/// How high above the ground something is that is seen at `y` on the screen
+/// and is so near to the viewer.
+pub fn height(y: f32, nearness: f32) -> f32 {
+    nearness * SIN - y * COS
+}
+
+/// The point that is seen at a place on the screen and is so near to the viewer.
+pub fn unproject(screen: Vec2, nearness: f32) -> Vec3 {
+    let y = screen.y * SIN + nearness * COS;
+    Vec3::new(screen.x, y, height(screen.y, nearness))
 }
