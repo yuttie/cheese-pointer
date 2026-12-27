@@ -394,7 +394,8 @@ impl Pet {
         let wanted = self.wheel_left > 0.0;
         let rate = if wanted { 13.0 } else { 9.0 };
         self.wheel += (f32::from(wanted) - self.wheel) * ease(rate, dt);
-        if !wanted && self.wheel < 0.01 {
+        // Its lines overlap, so it can still be seen when it is almost gone.
+        if !wanted && self.wheel < 0.001 {
             self.wheel = 0.0;
         }
         // Slow down before it goes, so that it is seen to have been turning.
