@@ -2,7 +2,7 @@
 
 use super::canvas::{Canvas, disc};
 use super::{Facing, fade, rgb};
-use crate::camera::project;
+use crate::camera::{nearness, project};
 use crate::pet::{Build, WHEEL_RADIUS};
 use glam::Vec3;
 use std::f32::consts::TAU;
@@ -80,7 +80,7 @@ impl Wheel {
         disc(hub, u, v)
     }
 
-    fn on_rim(&self, angle: f32, side: f32) -> Vec3 {
+    pub(super) fn on_rim(&self, angle: f32, side: f32) -> Vec3 {
         // The floor has to run backwards under a mouse that runs forwards.
         let (sin, cos) = (angle + self.angle).sin_cos();
         self.point(sin * WHEEL_RADIUS, side, cos * WHEEL_RADIUS)
@@ -90,6 +90,19 @@ impl Wheel {
         let ends = ends.map(project);
         canvas.line(&ends, width + 1.6, fade(edge, self.presence));
         canvas.line(&ends, width, fade(color, self.presence));
+    }
+
+    /// Draws those that are in front of the mouse, or the others.
+    fn rungs(&self, canvas: &mut Canvas, in_front: bool) {
+        let mouse = nearness(self.base.point(0.0, 0.0, 10.0));
+        for i in 0..RUNGS {
+            let angle = i as f32 / RUNGS as f32 * TAU;
+            // Those that it stands on are a little closer than its middle.
+            if (nearness(self.on_rim(angle, 0.0)) > mouse + 6.0) == in_front {
+                let ends = [-HALF_WIDTH, HALF_WIDTH].map(|side| self.on_rim(angle, side));
+                self.bar(canvas, ends, 1.5, RUNG, FRAME_EDGE);
+            }
+        }
     }
 
     fn hoop(&self, canvas: &mut Canvas, side: f32) {
@@ -126,14 +139,11 @@ pub fn draw_behind(canvas: &mut Canvas, wheel: &Wheel) {
     let cap = project(wheel.point(0.0, back, 0.0));
     canvas.dot(cap, 4.0, fade(STAND_EDGE, wheel.presence));
     canvas.dot(cap, 3.0, fade(STAND, wheel.presence));
-    for i in 0..RUNGS {
-        let angle = i as f32 / RUNGS as f32 * TAU;
-        let ends = [wheel.on_rim(angle, back), wheel.on_rim(angle, -back)];
-        wheel.bar(canvas, ends, 1.5, RUNG, FRAME_EDGE);
-    }
+    wheel.rungs(canvas, false);
 }
 
-/// The open side, which the mouse is seen through.
+/// The open side, which the mouse is seen through, and what is before the mouse.
 pub fn draw_in_front(canvas: &mut Canvas, wheel: &Wheel) {
+    wheel.rungs(canvas, true);
     wheel.hoop(canvas, -wheel.back * HALF_WIDTH);
 }

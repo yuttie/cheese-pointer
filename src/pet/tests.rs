@@ -150,13 +150,40 @@ fn scrolling_puts_it_into_a_wheel_for_a_while() {
     assert!(pet.wheel_speed > WHEEL_SPEED * 0.9);
     assert_eq!(pet.tip(), here);
     let heading = (pet.nose - pet.neck).normalize();
-    assert!(heading.x.abs() > 0.9, "not seen from the side: {heading}");
+    assert!(heading.x.abs() > 0.7, "not seen from the side: {heading}");
     assert_eq!(pet.frame_budget(), None);
     assert_intact(&pet);
 
     run(&mut pet, 2.0, here);
     assert_eq!(pet.wheel(), 0.0);
     assert!(pet.frame_budget().is_some());
+}
+
+#[test]
+fn it_runs_the_way_the_page_moves() {
+    let here = Vec2::new(500.0, 500.0);
+    for start in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+        let mut pet = pet(Role::Pointer);
+        for i in (0..60).rev() {
+            pet.update(FRAME, here - start * i as f32 * 5.0, &[]);
+        }
+        let mut side = None;
+        // Down, up, and down again, without leaving the wheel.
+        for way in [1, -1, 1] {
+            for _ in 0..2 {
+                pet.update(FRAME, here, &[Event::Scroll(way)]);
+                run(&mut pet, 0.3, here);
+            }
+            assert!(pet.wheel() > 0.9);
+            let heading = (pet.nose - pet.neck).normalize();
+            // Scrolling down moves the page up.
+            assert!(heading.y * (way as f32) < -0.5, "{way}: {heading}");
+            // It turns the short way.
+            let last = side.replace(heading.x.signum());
+            assert!(last.is_none_or(|last| last == heading.x.signum()));
+            assert_intact(&pet);
+        }
+    }
 }
 
 #[test]

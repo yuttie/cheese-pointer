@@ -1,9 +1,10 @@
 use super::mouse::{Model, lash};
 use super::*;
+use crate::camera::{nearness, project};
 use crate::pet::lash::STRIKE;
 use crate::pet::{Button, Event, Settings, TAIL_JOINTS};
 use glam::Vec3;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 use tiny_skia::Pixmap;
 
@@ -94,7 +95,8 @@ fn live_through_everything(way: Vec2, settings: Settings) {
     check("carrying", 20, 3.0, &[]);
     check("dropping", 20, 0.0, &[Event::Release(Button::Left)]);
     check("lashing", 42, 0.0, &[Event::Press(Button::Middle)]);
-    check("the wheel", 90, 0.0, &[Event::Scroll(1)]);
+    check("the wheel", 45, 0.0, &[Event::Scroll(1)]);
+    check("the wheel turning round", 60, 0.0, &[Event::Scroll(-1)]);
     check(
         "lashing in the wheel",
         42,
@@ -243,13 +245,14 @@ fn a_lash_hits_the_hot_spot_with_the_tip_of_the_tail() {
 #[test]
 fn it_does_not_hit_its_own_head_with_its_tail() {
     let mut worst = (f32::MAX, String::new());
-    let mut lash = |settings: Settings, heading: usize, wheel: bool| {
+    // `scroll` is 0 for a mouse that is not in the wheel.
+    let mut lash = |settings: Settings, heading: usize, scroll: i32| {
         let way = Vec2::from_angle(heading as f32 / 12.0 * TAU);
         let mut pet = Pet::new(settings, Vec2::ZERO);
         for i in 0..90 {
-            let scroll = [Event::Scroll(1)];
-            let events = if wheel && i % 20 == 0 {
-                &scroll[..]
+            let turn = [Event::Scroll(scroll)];
+            let events = if scroll != 0 && i % 20 == 0 {
+                &turn[..]
             } else {
                 &[]
             };
@@ -262,23 +265,46 @@ fn it_does_not_hit_its_own_head_with_its_tail() {
             let gap = Model::new(&pet, &pet.pose()).tail_to_head();
             if gap < worst.0 {
                 let head = settings.head;
-                let place = if wheel {
-                    "in the wheel"
-                } else {
-                    "on the ground"
-                };
                 worst = (
                     gap,
-                    format!("{place}, head {head}, heading {heading}, frame {frame}"),
+                    format!("scroll {scroll}, head {head}, heading {heading}, frame {frame}"),
                 );
             }
         }
     };
     for settings in builds() {
         for heading in 0..12 {
-            lash(settings, heading, false);
+            lash(settings, heading, 0);
         }
-        lash(settings, 0, true);
+        lash(settings, 0, 1);
+        lash(settings, 0, -1);
     }
     assert!(worst.0 > 1.5, "{worst:?}");
+}
+
+#[test]
+fn the_wheel_turns_the_way_the_page_moves() {
+    for way in [1, -1] {
+        let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
+        let mut wheel = |frames: usize| {
+            for i in 0..frames {
+                let scroll = [Event::Scroll(way)];
+                let events = if i % 15 == 0 { &scroll[..] } else { &[] };
+                pet.update(FRAME, Vec2::ZERO, events);
+            }
+            Model::new(&pet, &pet.pose()).wheel
+        };
+        let (before, after) = (wheel(60), wheel(1));
+        let hub = (before.on_rim(0.0, 0.0) + before.on_rim(PI, 0.0)) / 2.0;
+        // What faces the viewer, and not what is seen through the wheel.
+        let moved: Vec<f32> = (0..100)
+            .map(|i| i as f32 / 100.0 * TAU)
+            .filter(|angle| nearness(before.on_rim(*angle, 0.0)) > nearness(hub))
+            .map(|angle| [&before, &after].map(|wheel| project(wheel.on_rim(angle, 0.0)).y))
+            .map(|[before, after]| after - before)
+            .collect();
+        let mean = moved.iter().sum::<f32>() / moved.len() as f32;
+        // Scrolling down moves the page up, which is negative.
+        assert!(mean * (way as f32) < -1.0, "{way}: {mean}");
+    }
 }

@@ -57,8 +57,10 @@ const WHEEL_STAY: f32 = 0.9;
 const WHEEL_SPEED: f32 = 9.5;
 /// A nose faster than this, in ground pixels per second, leaves the wheel.
 const WHEEL_ESCAPE: f32 = 320.0;
-/// In the wheel the mouse runs sideways, turned a little to the viewer.
-const WHEEL_YAW: f32 = 0.1;
+/// In the wheel the mouse runs up or down the screen, but this far turned from
+/// the side, in radians. Seen from the front or from behind, a wheel is only a strip,
+/// and its rim would hide the face.
+const WHEEL_YAW: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -201,7 +203,7 @@ impl Pet {
             wheel_left: 0.0,
             wheel_angle: 0.0,
             wheel_speed: 0.0,
-            wheel_heading: Vec2::NEG_X,
+            wheel_heading: Vec2::from_angle(-WHEEL_YAW),
             held_from: None,
             carrying: false,
             particles: Vec::new(),
@@ -310,13 +312,15 @@ impl Pet {
                 }
             },
             Event::Release(_) => {},
-            Event::Scroll(_) => {
+            Event::Scroll(way) => {
                 if self.wheel_left == 0.0 {
                     // Turn to whichever side is closer.
                     let side = if self.nose.x > self.neck.x { 1.0 } else { -1.0 };
-                    let (sin, cos) = WHEEL_YAW.sin_cos();
-                    self.wheel_heading = Vec2::new(side * cos, sin);
+                    self.wheel_heading.x = side * WHEEL_YAW.cos();
                 }
+                // The page moves up when the user scrolls down, and the side of the
+                // wheel that the user sees moves the way the mouse runs.
+                self.wheel_heading.y = -way.signum() as f32 * WHEEL_YAW.sin();
                 self.wheel_left = WHEEL_STAY;
             },
         }
