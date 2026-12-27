@@ -32,3 +32,9 @@ pub fn to_screen(ground: Vec2) -> Vec2 {
 pub fn nearness(point: Vec3) -> f32 {
     point.dot(TO_VIEWER)
 }
+
+/// How high above the ground something is that is seen at `y` on the screen
+/// and is so near to the viewer.
+pub fn height(y: f32, nearness: f32) -> f32 {
+    nearness * SIN - y * COS
+}

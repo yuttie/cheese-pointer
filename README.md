@@ -73,7 +73,7 @@ notices that its overlay has gone and undoes it by itself.
 
 ## Code
 
-`src/pet` (movement) and `src/render` (a small 3D model, drawn as vector shapes)
+`src/pet` (movement) and `src/render` (a small 3D model with its own renderer)
 are free of any windowing system; `src/wayland` drives them. A macOS port would
 add a sibling of `src/wayland`. `cargo run --example contact_sheet` draws all
 moods into a PNG.

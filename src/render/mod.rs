@@ -1,20 +1,21 @@
 //! Draws a [`Pet`] into a pixel buffer.
 //!
-//! The mouse is a small 3D model made of balls, discs and lines, seen by the
-//! [`camera`](crate::camera). As the projection is parallel, a ball is always a
-//! circle, so the model can be drawn with sharp vector shapes at any scale:
-//! there are neither image assets nor a 3D rasteriser.
+//! The mouse is a small 3D model of bones and flesh, seen by the
+//! [`camera`](crate::camera) and drawn by [`sculpt`]. What surrounds it, such
+//! as its wheel and shadow, is made of flat vector shapes. There are no image
+//! assets, so everything is sharp at any scale.
 //!
 //! Models are built at size 1.0 around the ground below the nose.
 
+mod canvas;
 mod mouse;
-mod solid;
+mod sculpt;
 mod wheel;
 
 use crate::camera::project;
 use crate::pet::{ParticleKind, Pet};
+use canvas::Canvas;
 use glam::{Vec2, Vec3};
-use solid::Canvas;
 use std::str::FromStr;
 use tiny_skia::{Color, PixmapMut, Transform};
 
@@ -22,7 +23,7 @@ use tiny_skia::{Color, PixmapMut, Transform};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Coat {
     fur: Color,
-    muzzle: Color,
+    belly: Color,
     outline: Color,
     skin: Color,
 }
@@ -40,7 +41,7 @@ impl Coat {
         };
         Self {
             fur,
-            muzzle: mix(fur, Color::WHITE, 0.6),
+            belly: mix(fur, Color::WHITE, 0.6),
             outline,
             skin: rgb(244, 168, 176),
         }
@@ -78,7 +79,6 @@ impl FromStr for Coat {
 
 const CHEESE: Color = rgb(255, 205, 74);
 const CHEESE_EDGE: Color = rgb(150, 96, 20);
-const BLUSH: Color = rgb(255, 138, 150);
 const EYE: Color = rgb(30, 22, 30);
 const DUST: Color = rgb(214, 204, 190);
 const INK: Color = rgb(52, 44, 66);

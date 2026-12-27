@@ -1,6 +1,6 @@
 //! The wheel that the mouse runs in while the user scrolls.
 
-use super::solid::{Canvas, disc};
+use super::canvas::{Canvas, disc};
 use super::{Facing, fade, rgb};
 use crate::camera::project;
 use crate::pet::WHEEL_RADIUS;
