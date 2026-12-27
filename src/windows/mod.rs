@@ -6,27 +6,31 @@
 //! Windows has no logical space that spans all displays, so positions are physical
 //! pixels here. The pet gets them divided by the scale of the display that it is on.
 
+mod listener;
 mod overlay;
 
 use crate::config::{Args, Config};
 use anyhow::{Context, Result, bail};
-use cheese_pointer::pet::{Pet, Role};
+use cheese_pointer::pet::{Event, Pet, Role};
 use cheese_pointer::render::Look;
 use clap::Parser;
 use glam::Vec2;
 use overlay::Overlay;
 use std::process::ExitCode;
-use std::ptr::null;
+use std::ptr::{null, null_mut};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, POINT};
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, POINT};
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, FreeConsole};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, MB_ICONERROR, MB_ICONINFORMATION, MESSAGEBOX_STYLE, MessageBoxW,
+    CreateWindowExW, GetCursorPos, MB_ICONERROR, MB_ICONINFORMATION, MESSAGEBOX_STYLE, MessageBoxW,
+    RegisterClassW, WINDOW_EX_STYLE, WNDCLASSW, WNDPROC, WS_POPUP,
 };
 
 const NAME: &str = "cheese-pointer";
@@ -79,7 +83,7 @@ pub fn main() -> ExitCode {
 
 fn show(text: &str, icon: MESSAGEBOX_STYLE) {
     let (text, title) = (wide(text), wide(NAME));
-    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), icon) };
+    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), icon) };
 }
 
 /// Text as Windows takes it.
@@ -94,6 +98,41 @@ fn check(succeeded: bool, failure: &'static str) -> Result<()> {
         return Ok(());
     }
     Err(std::io::Error::last_os_error()).context(failure)
+}
+
+/// Creates a window that is not shown yet, of a new kind that `answer` handles the
+/// messages for.
+fn create_window(name: &str, style: WINDOW_EX_STYLE, answer: WNDPROC) -> Result<HWND> {
+    let name = wide(name);
+    let window = unsafe {
+        let instance = GetModuleHandleW(null());
+        let class = WNDCLASSW {
+            lpfnWndProc: answer,
+            hInstance: instance,
+            lpszClassName: name.as_ptr(),
+            ..Default::default()
+        };
+        check(
+            RegisterClassW(&class) != 0,
+            "cannot register a window class",
+        )?;
+        CreateWindowExW(
+            style,
+            name.as_ptr(),
+            name.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
+        )
+    };
+    check(!window.is_null(), "cannot create a window")?;
+    Ok(window)
 }
 
 fn run(mut config: Config) -> Result<()> {
@@ -115,11 +154,13 @@ fn run(mut config: Config) -> Result<()> {
         scale,
         updated: Instant::now(),
         drawn: None,
+        events: listener::listen()?,
+        inputs: Vec::new(),
     };
     loop {
         overlay::answer_messages();
         app.tick()?;
-        app.wait();
+        app.wait()?;
     }
 }
 
@@ -157,6 +198,9 @@ struct App {
     scale: f32,
     updated: Instant,
     drawn: Option<Instant>,
+    events: Receiver<Event>,
+    /// What the pet does not know of yet.
+    inputs: Vec<Event>,
 }
 
 impl App {
@@ -167,7 +211,10 @@ impl App {
         self.updated = now;
         self.cursor = cursor().unwrap_or(self.cursor);
         self.adapt_scale();
-        self.pet.update(elapsed, self.cursor / self.scale, &[]);
+        self.inputs.extend(self.events.try_iter());
+        self.pet
+            .update(elapsed, self.cursor / self.scale, &self.inputs);
+        self.inputs.clear();
 
         let due = match (self.pet.frame_budget(), self.drawn) {
             (Some(budget), Some(drawn)) => drawn.elapsed() >= budget,
@@ -194,12 +241,18 @@ impl App {
         }
     }
 
-    fn wait(&self) {
-        if self.pet.frame_budget().is_some() {
-            std::thread::sleep(POLL);
-            return;
+    /// Returns when it is time for the next tick.
+    fn wait(&mut self) -> Result<()> {
+        if self.pet.frame_budget().is_none() {
+            unsafe { DwmFlush() };
+            std::thread::sleep(SHORTEST_FRAME.saturating_sub(self.updated.elapsed()));
+            return Ok(());
         }
-        unsafe { DwmFlush() };
-        std::thread::sleep(SHORTEST_FRAME.saturating_sub(self.updated.elapsed()));
+        match self.events.recv_timeout(POLL) {
+            Ok(event) => self.inputs.push(event),
+            Err(RecvTimeoutError::Timeout) => {},
+            Err(RecvTimeoutError::Disconnected) => bail!("Nobody listens to the buttons any more."),
+        }
+        Ok(())
     }
 }

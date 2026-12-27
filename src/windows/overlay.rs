@@ -1,12 +1,12 @@
 //! The window that the mouse is shown in.
 
-use super::{NAME, check, wide};
+use super::{NAME, check, create_window};
 use anyhow::{Context, Result};
 use cheese_pointer::pet::Pet;
 use cheese_pointer::render::{self, Look};
 use glam::{IVec2, Vec2};
 use std::ffi::c_void;
-use std::ptr::{null, null_mut};
+use std::ptr::null_mut;
 use std::time::{Duration, Instant};
 use tiny_skia::PixmapMut;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
@@ -15,13 +15,12 @@ use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC,
     HGDIOBJ, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, SelectObject,
 };
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW,
-    RegisterClassW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
-    ULW_ALPHA, UpdateLayeredWindow, WM_CLOSE, WM_DPICHANGED, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    DefWindowProcW, DispatchMessageW, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ULW_ALPHA, UpdateLayeredWindow, WM_CLOSE,
+    WM_DPICHANGED, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT,
 };
 
 /// The number of dots per inch that Windows calls a scale of 100 %.
@@ -66,40 +65,10 @@ pub struct Overlay {
 
 impl Overlay {
     pub fn new() -> Result<Self> {
-        let name = wide(NAME);
-        let window = unsafe {
-            let instance = GetModuleHandleW(null());
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(answer),
-                hInstance: instance,
-                lpszClassName: name.as_ptr(),
-                ..Default::default()
-            };
-            check(
-                RegisterClassW(&class) != 0,
-                "cannot register the window class",
-            )?;
-            CreateWindowExW(
-                // Neither clicks nor the keyboard nor the taskbar get to it.
-                WS_EX_LAYERED
-                    | WS_EX_TRANSPARENT
-                    | WS_EX_NOACTIVATE
-                    | WS_EX_TOOLWINDOW
-                    | WS_EX_TOPMOST,
-                name.as_ptr(),
-                name.as_ptr(),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                null_mut(),
-                null_mut(),
-                instance,
-                null(),
-            )
-        };
-        check(!window.is_null(), "cannot create the window of the mouse")?;
+        // Neither clicks nor the keyboard nor the taskbar get to it.
+        let style =
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        let window = create_window(NAME, style, Some(answer))?;
         Ok(Self {
             window,
             canvas: None,
