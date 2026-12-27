@@ -20,6 +20,19 @@ smithay-client-toolkit = { version = "0.21", default-features = false, features 
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 # Tests rasterise thousands of pictures; unoptimised, that is slow.
 [profile.dev.package."*"]
 opt-level = 3

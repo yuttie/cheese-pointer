@@ -1,0 +1,205 @@
+//! The Windows backend.
+//!
+//! The mouse is in a small window of its own that lies above all others and lets
+//! clicks through. It is no larger than the mouse and moves along with it.
+//!
+//! Windows has no logical space that spans all displays, so positions are physical
+//! pixels here. The pet gets them divided by the scale of the display that it is on.
+
+mod overlay;
+
+use crate::config::{Args, Config};
+use anyhow::{Context, Result, bail};
+use cheese_pointer::pet::{Pet, Role};
+use cheese_pointer::render::Look;
+use clap::Parser;
+use glam::Vec2;
+use overlay::Overlay;
+use std::process::ExitCode;
+use std::ptr::null;
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, POINT};
+use windows_sys::Win32::Graphics::Dwm::DwmFlush;
+use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, FreeConsole};
+use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, MB_ICONERROR, MB_ICONINFORMATION, MESSAGEBOX_STYLE, MessageBoxW,
+};
+
+const NAME: &str = "cheese-pointer";
+
+/// How often to look for the cursor while nothing moves.
+const POLL: Duration = Duration::from_millis(16);
+
+/// Waiting for the display takes no time if there is none, such as in a remote
+/// session that nobody looks at. This keeps the mouse from running flat out then.
+const SHORTEST_FRAME: Duration = Duration::from_millis(4);
+
+pub fn main() -> ExitCode {
+    // Before there is any window. It fails if the user has overridden it in the
+    // properties of the program, and then that is what they want.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    std::panic::set_hook(Box::new(|panic| {
+        show(&format!("This is a bug. {panic}"), MB_ICONERROR);
+    }));
+
+    // There is one if we were started from it rather than with a double click.
+    let console = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0;
+    let args = match Args::try_parse() {
+        Ok(args) => args,
+        Err(e) => {
+            if !console || e.print().is_err() {
+                let failed = e.use_stderr();
+                let icon = if failed {
+                    MB_ICONERROR
+                } else {
+                    MB_ICONINFORMATION
+                };
+                show(&e.to_string(), icon);
+            }
+            return ExitCode::from(e.exit_code() as u8);
+        },
+    };
+    let config = Config::load(args);
+    if console {
+        // It would take us with it when it is closed.
+        unsafe { FreeConsole() };
+    }
+    match config.and_then(run) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            show(&format!("{e:#}"), MB_ICONERROR);
+            ExitCode::FAILURE
+        },
+    }
+}
+
+fn show(text: &str, icon: MESSAGEBOX_STYLE) {
+    let (text, title) = (wide(text), wide(NAME));
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), icon) };
+}
+
+/// Text as Windows takes it.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// Most functions of Windows only tell whether they have failed; the reason is to be
+/// asked for right afterwards.
+fn check(succeeded: bool, failure: &'static str) -> Result<()> {
+    if succeeded {
+        return Ok(());
+    }
+    Err(std::io::Error::last_os_error()).context(failure)
+}
+
+fn run(mut config: Config) -> Result<()> {
+    claim_instance()?;
+    config.settings.role = match config.settings.role {
+        Role::CheeseHunter => {
+            bail!("The cursor cannot be hidden on Windows yet, so it cannot be cheese either.")
+        },
+        // For the same reason, the nose cannot take its place.
+        Role::Pointer | Role::Companion => Role::Companion,
+    };
+    let cursor = cursor().unwrap_or_default();
+    let scale = overlay::scale_at(cursor);
+    let mut app = App {
+        overlay: Overlay::new()?,
+        pet: Pet::new(config.settings, cursor / scale),
+        look: config.look,
+        cursor,
+        scale,
+        updated: Instant::now(),
+        drawn: None,
+    };
+    loop {
+        overlay::answer_messages();
+        app.tick()?;
+        app.wait();
+    }
+}
+
+/// Two mice would chase the same cursor.
+fn claim_instance() -> Result<()> {
+    let name = wide(&format!("Local\\{NAME}"));
+    // Windows closes it when the process ends, and not before.
+    let mutex = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+    let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    check(
+        !mutex.is_null(),
+        "cannot tell whether there is another instance",
+    )?;
+    if existed {
+        bail!("cheese-pointer is already running.");
+    }
+    Ok(())
+}
+
+/// Where the cursor is, in physical pixels. `None` while Windows does not tell, such as
+/// when the screen is locked.
+fn cursor() -> Option<Vec2> {
+    let mut at = POINT::default();
+    let known = unsafe { GetCursorPos(&mut at) } != 0;
+    known.then_some(Vec2::new(at.x as f32, at.y as f32))
+}
+
+struct App {
+    overlay: Overlay,
+    pet: Pet,
+    look: Look,
+    /// In physical pixels.
+    cursor: Vec2,
+    /// Physical pixels per logical one of the pet.
+    scale: f32,
+    updated: Instant,
+    drawn: Option<Instant>,
+}
+
+impl App {
+    /// Moves the mouse on to the present and redraws it if that is due.
+    fn tick(&mut self) -> Result<()> {
+        let now = Instant::now();
+        let elapsed = now - self.updated;
+        self.updated = now;
+        self.cursor = cursor().unwrap_or(self.cursor);
+        self.adapt_scale();
+        self.pet.update(elapsed, self.cursor / self.scale, &[]);
+
+        let due = match (self.pet.frame_budget(), self.drawn) {
+            (Some(budget), Some(drawn)) => drawn.elapsed() >= budget,
+            _ => true,
+        };
+        if due {
+            let result = self.overlay.draw(&self.pet, &self.look, self.scale);
+            // What has worked before will work again, once the display is back.
+            if self.drawn.is_none() {
+                result?;
+            }
+            self.drawn = Some(now);
+        }
+        Ok(())
+    }
+
+    /// Keeps the mouse where it is when the scale there is another than before.
+    fn adapt_scale(&mut self) {
+        let tip = self.pet.tip();
+        let scale = overlay::scale_at(tip * self.scale);
+        if scale != self.scale {
+            self.pet.shift(tip * (self.scale / scale) - tip);
+            self.scale = scale;
+        }
+    }
+
+    fn wait(&self) {
+        if self.pet.frame_budget().is_some() {
+            std::thread::sleep(POLL);
+            return;
+        }
+        unsafe { DwmFlush() };
+        std::thread::sleep(SHORTEST_FRAME.saturating_sub(self.updated.elapsed()));
+    }
+}
