@@ -10,7 +10,7 @@ corners and trails its tail.
 
 | You | The mouse |
 |---|---|
-| move | walks, trots or bounds, depending on the speed, and kicks up dust when in a hurry |
+| move | walks, trots or bounds, depending on the speed |
 | click | draws back and pokes at it with its nose |
 | drag | carries a piece of cheese until you let go |
 | click the right or middle button | squeaks |

@@ -332,12 +332,6 @@ impl Pet {
         let treading = self.wheel_speed * self.wheel;
         let travelled = moved + treading * WHEEL_RADIUS * s * dt;
         self.gait.update(travelled / s, dt);
-
-        if self.speed > 1500.0 && self.rng.next() < 24.0 * dt {
-            let behind = (self.rump - self.neck).normalize_or(Vec2::Y);
-            self.particles
-                .push(Particle::dust(self.rump, behind, s, &mut self.rng));
-        }
     }
 
     fn update_curl(&mut self, dt: f32) {

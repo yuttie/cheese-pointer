@@ -80,7 +80,6 @@ impl FromStr for Coat {
 const CHEESE: Color = rgb(255, 205, 74);
 const CHEESE_EDGE: Color = rgb(150, 96, 20);
 const EYE: Color = rgb(30, 22, 30);
-const DUST: Color = rgb(214, 204, 190);
 const INK: Color = rgb(52, 44, 66);
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -125,7 +124,6 @@ pub fn draw(pet: &Pet, coat: &Coat, target: &mut PixmapMut, origin: Vec2, scale:
     };
     let mut canvas = Canvas::new(target, view);
 
-    particles(&mut canvas, pet, &edges, |kind| kind == ParticleKind::Dust);
     if pose.wheel > 0.0 {
         wheel::draw_behind(&mut canvas, &model.wheel);
     }
@@ -133,7 +131,7 @@ pub fn draw(pet: &Pet, coat: &Coat, target: &mut PixmapMut, origin: Vec2, scale:
     if pose.wheel > 0.0 {
         wheel::draw_in_front(&mut canvas, &model.wheel);
     }
-    particles(&mut canvas, pet, &edges, |kind| kind != ParticleKind::Dust);
+    particles(&mut canvas, pet, &edges);
 }
 
 /// The part of the scene that is within the buffer.
@@ -142,12 +140,12 @@ struct Edges {
     high: Vec2,
 }
 
-fn particles(canvas: &mut Canvas, pet: &Pet, edges: &Edges, wanted: fn(ParticleKind) -> bool) {
+fn particles(canvas: &mut Canvas, pet: &Pet, edges: &Edges) {
     let size = pet.settings().size;
-    for particle in pet.particles().iter().filter(|p| wanted(p.kind)) {
+    for particle in pet.particles() {
         let at = project((particle.at - pet.nose.extend(0.0)) / size);
         let r = particle.radius / size;
-        // A fast mouse leaves its dust behind, and the buffer moves with the
+        // A fast mouse leaves its crumbs behind, and the buffer moves with the
         // mouse; fade out before the edge would cut the particle off.
         let room = (at - edges.low).min(edges.high - at).min_element() - 2.0 * r;
         let alpha = (room / 12.0).clamp(0.0, 1.0) * (1.0 - particle.progress());
@@ -158,10 +156,6 @@ fn particles(canvas: &mut Canvas, pet: &Pet, edges: &Edges, wanted: fn(ParticleK
             ParticleKind::Crumb => {
                 canvas.dot(at, r + 0.7, fade(CHEESE_EDGE, alpha));
                 canvas.dot(at, r, fade(CHEESE, alpha));
-            },
-            ParticleKind::Dust => {
-                let r = r * (1.0 + particle.progress());
-                canvas.dot(at, r, fade(DUST, alpha * 0.7));
             },
             ParticleKind::Z => {
                 let corner = |x: f32, y: f32| at + Vec2::new(x, y) * r;
