@@ -164,9 +164,9 @@ impl Model {
             tail,
             in_wheel: pose.wheel,
             squat: 1.0 - 0.14 * pose.curl,
-            // Raised to show the face to the viewer when it comes closer, and to
-            // keep the nose in sight when it runs away.
-            pitch: (0.14 + 0.56 * head.forward.y.abs()) * (1.0 - pose.curl),
+            // It looks straight ahead, but when it runs away, it raises its head
+            // just enough to keep the nose in sight.
+            pitch: (0.14 + 0.45 * (-head.forward.y).max(0.0)) * (1.0 - pose.curl),
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.startle,
         };
         model.nose = model.on_head(NOSE);
@@ -402,15 +402,12 @@ impl Model {
         let twitch = 0.12 * (pose.clock * 1.3 + side).sin().powi(9);
         // Ears fold back when running fast and when asleep.
         let fold = pose.ears_back.max(0.5 * pose.curl) - 0.3 * pose.startle + twitch;
-        // When the mouse looks up at the viewer, the neck pushes the ears ahead,
-        // and more so when it is fat. Otherwise it would poke through them.
-        let pushed = (0.25 + self.build.fat) * (2.0 * self.head.forward.y).clamp(0.0, 1.0);
         // When its back is turned, it lays them along its neck. Otherwise the
         // viewer would look right down the nearer one, as into an open mouth.
         let away = (-2.0 * self.head.forward.y).clamp(0.0, 1.0);
         let fold = fold + 0.35 * away * (1.0 - fold).clamp(0.0, 1.0);
         let up = Vec3::new(
-            -0.3 + 0.9 * pushed - 0.2 * away - 0.7 * fold,
+            -0.3 - 0.2 * away - 0.7 * fold,
             side * (0.72 + 0.1 * away),
             0.72 - 0.2 * away - 0.35 * fold,
         );
@@ -428,7 +425,7 @@ impl Model {
         let up = (up - open * up.dot(open)).normalize();
         let outward = up.cross(open) * side;
         let root = self.on_head(Vec3::new(
-            EAR_ROOT.x + 2.5 * pushed + 1.2 * away,
+            EAR_ROOT.x + 1.2 * away,
             (EAR_ROOT.y + 0.7 * away) * side,
             EAR_ROOT.z,
         ));
