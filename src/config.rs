@@ -15,7 +15,7 @@ use std::time::Duration;
 #[derive(Parser, Debug, Default)]
 #[command(version)]
 pub struct Args {
-    /// Size of the mouse; 1.0 is about 38 logical pixels without the tail
+    /// Size of the mouse; 1.0 is about 35 logical pixels without the tail
     #[arg(long, value_name = "FACTOR")]
     size: Option<f32>,
 

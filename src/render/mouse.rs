@@ -2,6 +2,8 @@
 //!
 //! It is built from the inside out: a spine from the skull to the root of the
 //! tail, limbs with the joints of a real mouse, and flesh around them.
+//! The proportions are those of a baby rather than of a grown mouse: a large
+//! round head, a short blunt snout, large ears, plump paws and a short trunk.
 //! Lengths are in logical pixels at size 1.0.
 
 use super::canvas::{Canvas, disc, finish};
@@ -18,38 +20,38 @@ use tiny_skia::{Color, PathBuilder};
 /// from the skull as a share of the body, the height and the radius. The back
 /// is arched, highest above the loins, and the chest is narrower than the hips.
 const TRUNK: [(f32, f32, f32); 7] = [
-    (0.0, 5.6, 3.3),
-    (0.14, 5.7, 4.2),
-    (0.33, 6.4, 5.0),
-    (0.56, 7.2, 5.8),
-    (0.77, 6.6, 5.6),
-    (0.92, 4.8, 3.9),
-    (1.0, 3.4, 1.9),
+    (0.0, 6.6, 5.0),
+    (0.16, 6.4, 5.4),
+    (0.36, 7.0, 6.1),
+    (0.58, 7.7, 6.9),
+    (0.78, 7.2, 6.6),
+    (0.93, 5.2, 4.5),
+    (1.0, 3.6, 2.0),
 ];
 
 /// Where the skull sits on the spine.
-const NECK_HEIGHT: f32 = 6.0;
+const NECK_HEIGHT: f32 = 7.6;
 /// The tip of the nose as seen from there: ahead, to the side and up.
-const NOSE: Vec3 = Vec3::new(HEAD_LENGTH, 0.0, -1.9);
+const NOSE: Vec3 = Vec3::new(HEAD_LENGTH, 0.0, -1.7);
 /// The skull from the neck to the muzzle, with radii.
 const SKULL: [(Vec3, f32); 5] = [
-    (Vec3::new(0.0, 0.0, -0.4), 3.3),
-    (Vec3::new(3.0, 0.0, 0.0), 3.3),
-    (Vec3::new(6.2, 0.0, -0.8), 2.5),
-    (Vec3::new(9.2, 0.0, -1.6), 1.5),
-    (Vec3::new(11.0, 0.0, -1.9), 0.9),
+    (Vec3::new(0.0, 0.0, -0.6), 5.0),
+    (Vec3::new(3.6, 0.0, 0.6), 6.1),
+    (Vec3::new(7.6, 0.0, -0.3), 5.0),
+    (Vec3::new(10.2, 0.0, -1.3), 3.1),
+    (Vec3::new(11.9, 0.0, -1.8), 1.6),
 ];
 /// The jaw, from its angle to the pad that the whiskers grow from. The same on
 /// both sides, as is all that follows.
 const JAW: [(Vec3, f32); 2] = [
-    (Vec3::new(3.0, 1.4, -1.6), 2.2),
-    (Vec3::new(8.8, 0.8, -1.9), 1.2),
+    (Vec3::new(4.6, 2.9, -2.0), 3.9),
+    (Vec3::new(10.4, 1.35, -2.5), 2.0),
 ];
-const EYE_AT: Vec3 = Vec3::new(5.9, 2.0, 0.6);
-const EYE_RADIUS: f32 = 0.95;
-const EAR_ROOT: Vec3 = Vec3::new(1.6, 2.4, 1.6);
-const EAR_LENGTH: f32 = 6.2;
-const EAR_HALF_WIDTH: f32 = 2.7;
+const EYE_AT: Vec3 = Vec3::new(9.0, 3.8, 1.1);
+const EYE_RADIUS: f32 = 1.7;
+const EAR_ROOT: Vec3 = Vec3::new(1.8, 4.2, 4.0);
+const EAR_LENGTH: f32 = 10.8;
+const EAR_HALF_WIDTH: f32 = 5.0;
 
 /// What melts into what.
 const FUR: u8 = 0;
@@ -146,8 +148,9 @@ impl Model {
             tail,
             in_wheel: pose.wheel,
             squat: 1.0 - 0.14 * pose.curl,
-            // Raised when it runs away from the viewer, to keep the nose in sight.
-            pitch: 0.3 * (-head.forward.y).max(0.0) * (1.0 - pose.curl),
+            // Raised to show the face to the viewer when it comes closer, and to
+            // keep the nose in sight when it runs away.
+            pitch: (0.14 + 0.56 * head.forward.y.abs()) * (1.0 - pose.curl),
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.startle,
         };
         model.nose = model.on_head(NOSE);
@@ -231,13 +234,13 @@ impl Model {
             for (center, long, wide) in [
                 (
                     self.at(HEAD_LENGTH + 0.55 * BODY_LENGTH, 0.0, 0.0),
-                    0.56 * BODY_LENGTH,
-                    7.0,
+                    0.62 * BODY_LENGTH,
+                    8.6,
                 ),
                 (
                     self.at(0.65 * HEAD_LENGTH, 0.0, 0.0),
                     0.6 * HEAD_LENGTH,
-                    4.5,
+                    7.0,
                 ),
             ] {
                 let center = center.with_z(0.0) + drop + Vec3::new(1.8, 1.2, 0.0);
@@ -261,7 +264,7 @@ impl Model {
         sculpt.smooth_limb(&spine, palette.fur_flesh(2.0));
         let below = |along: f32| {
             let at = self.at(HEAD_LENGTH + along * BODY_LENGTH, 0.0, 0.5);
-            ball(at, 3.4, palette.belly)
+            ball(at, 4.0, palette.belly)
         };
         sculpt.tint(Tint {
             from: below(0.0),
@@ -280,7 +283,7 @@ impl Model {
         for side in [-1.0, 1.0] {
             let jaw = JAW.map(|(at, r)| part((mirror(at, side), r), palette.fur));
             sculpt.limb(&jaw, palette.fur_flesh(1.5));
-            let pad = part((mirror(JAW[1].0, side), JAW[1].1 + 0.5), palette.belly);
+            let pad = part((mirror(JAW[1].0, side), JAW[1].1 + 0.9), palette.belly);
             sculpt.tint(Tint {
                 from: pad,
                 to: pad,
@@ -289,8 +292,33 @@ impl Model {
                 on: FUR,
             });
             self.eye(sculpt, palette, pose, mirror(EYE_AT, side));
+            let blush = part((Vec3::new(8.0, 4.9 * side, -1.7), 0.9), palette.flesh);
+            sculpt.tint(Tint {
+                from: blush,
+                to: blush,
+                soft: 1.3,
+                strength: 0.5,
+                on: FUR,
+            });
+            // From below the nose down and up again to the cheek.
+            let lip = [
+                (13.2, 0.0, -2.9),
+                (12.4, 0.3, -3.9),
+                (11.4, 1.7, -4.2),
+                (10.2, 2.9, -3.7),
+            ];
+            let lip = lip.map(|(x, y, z)| part((Vec3::new(x, y * side, z), 0.2), palette.outline));
+            for pair in lip.windows(2) {
+                sculpt.tint(Tint {
+                    from: pair[0],
+                    to: pair[1],
+                    soft: 0.25,
+                    strength: 0.55,
+                    on: FUR,
+                });
+            }
         }
-        let nose = part((NOSE - Vec3::X * 0.8, 1.0), palette.flesh);
+        let nose = part((NOSE - Vec3::X * 1.0, 1.3), palette.flesh);
         sculpt.limb(&[nose], palette.skin_flesh());
     }
 
@@ -309,8 +337,8 @@ impl Model {
             let up = Vec3::Z;
             let lid = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|x: f32| {
                 let down = 0.55 * (1.0 - x * x);
-                let at = center + (along * x - up * down) * r * 1.1 + outward * r * 0.55;
-                ball(at, 0.28, palette.outline)
+                let at = center + (along * x * 1.35 - up * down) * r + outward * r * 0.85;
+                ball(at, 0.36, palette.outline)
             });
             sculpt.limb(&lid, bare);
             return;
@@ -318,28 +346,38 @@ impl Model {
         sculpt.tint(Tint {
             from: socket,
             to: socket,
-            soft: 0.35,
-            strength: 0.8,
+            soft: 0.25,
+            strength: 0.7,
             on: FUR,
         });
         sculpt.limb(&[ball(center, r, plain(EYE))], bare);
         // The light is reflected towards the viewer.
         let shine = (TO_VIEWER + Vec3::new(-0.45, -0.35, 0.45)).normalize();
-        sculpt.limb(&[ball(center + shine * r * 0.8, r * 0.34, Vec3::ONE)], bare);
+        sculpt.limb(
+            &[ball(center + shine * r * 0.72, r * 0.42, Vec3::ONE)],
+            bare,
+        );
     }
 
     fn ear(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
-        const SECTORS: usize = 16;
+        const SECTORS: usize = 12;
         const CUP: f32 = 0.42;
         let twitch = 0.12 * (pose.clock * 1.3 + side).sin().powi(9);
         // Ears fold back when running fast and when asleep.
         let fold = pose.ears_back.max(0.5 * pose.curl) - 0.3 * pose.startle + twitch;
         let axis = self.head_direction(
-            Vec3::new(-0.35 - 0.7 * fold, side * 0.55, 0.8 - 0.35 * fold).normalize(),
+            Vec3::new(-0.3 - 0.7 * fold, side * 0.72, 0.72 - 0.35 * fold).normalize(),
         );
         // The hollow looks ahead and to the side.
-        let open = self.head_direction(Vec3::new(0.8, side * 0.6, 0.15));
+        let open = self.head_direction(Vec3::new(0.85, side * 0.5, 0.1));
         let open = (open - axis * open.dot(axis)).normalize();
+        // Cheat like a cartoon: the ear turns past the angles from which it
+        // would be seen edge-on.
+        let seen = open.dot(TO_VIEWER);
+        let shown = seen + 0.35 * (1.0 - seen.abs()) * seen / (seen * seen + 0.004).sqrt();
+        let aside = (open - TO_VIEWER * seen).normalize_or(Vec3::X);
+        let open = aside * (1.0 - shown * shown).sqrt() + TO_VIEWER * shown;
+        let axis = (axis - open * axis.dot(open)).normalize();
         let across = axis.cross(open);
         let root = self.on_head(Vec3::new(EAR_ROOT.x, EAR_ROOT.y * side, EAR_ROOT.z));
         let middle = root + axis * EAR_LENGTH * 0.46;
@@ -382,8 +420,8 @@ impl Model {
         }
         let edge = mix(palette.fur, palette.skin, 0.25);
         let rim: [Ball; SECTORS + 1] =
-            std::array::from_fn(|i| ball(corner(1.0, i % SECTORS).at, 0.36, edge));
-        sculpt.limb(&rim, flesh);
+            std::array::from_fn(|i| ball(corner(1.0, i % SECTORS).at, 0.45, edge));
+        sculpt.smooth_limb(&rim, flesh);
     }
 
     /// How far a foot is ahead of its resting place, and how high it is.
@@ -396,51 +434,54 @@ impl Model {
         // Diagonal pairs of legs move together, as in a trot.
         let (swing, lift) = Self::step(pose, if side > 0.0 { 0.0 } else { PI });
         let chest = HEAD_LENGTH;
-        let shoulder = self.at(chest + 3.2, side * 2.6, 5.0);
-        let elbow = self.at(chest + 4.6 - 0.4 * swing, side * 3.8, 3.0 + 0.3 * lift);
+        let shoulder = self.at(chest + 2.6, side * 3.4, 5.4);
+        let elbow = self.at(chest + 3.0 - 0.4 * swing, side * 4.8, 3.4 + 0.3 * lift);
         let (wrist, palm, ahead) = if pose.grooming {
             let rub = 1.1 * (pose.clock * 15.0 + side).sin();
             (
-                self.on_head(Vec3::new(5.0, side * 2.6, -4.2)),
-                self.on_head(Vec3::new(8.4 + rub, side * 1.9, -2.6 + 0.6 * rub)),
+                self.on_head(Vec3::new(6.0, side * 4.0, -5.6)),
+                self.on_head(Vec3::new(9.8 + rub, side * 2.8, -4.0 + 0.6 * rub)),
                 self.head_direction(Vec3::new(0.7, -side * 0.35, 0.6)),
             )
         } else {
             (
-                self.at(chest + 1.4 - swing, side * 3.5, 1.5 + lift),
-                self.at(chest + 0.1 - swing, side * 3.6, 0.9 + lift),
+                self.at(chest + 0.2 - swing, side * 4.7, 1.9 + lift),
+                self.at(chest - 1.4 - swing, side * 4.8, 1.2 + lift),
                 self.head.direction(1.0, side * 0.12).extend(0.0),
             )
         };
         let arm = [
-            ball(shoulder, 2.4, palette.fur),
-            ball(elbow, 1.5, palette.fur),
-            ball(wrist, 0.95, mix(palette.fur, palette.skin, 0.4)),
+            ball(shoulder, 3.0, palette.fur),
+            ball(elbow, 2.1, palette.fur),
+            ball(wrist, 1.4, mix(palette.fur, palette.skin, 0.3)),
         ];
         sculpt.limb(&arm, palette.fur_flesh(1.6));
         sculpt.limb(
             &[
-                ball(wrist, 0.7, palette.skin),
-                ball(palm, 0.9, palette.skin),
+                ball(wrist, 1.0, palette.skin),
+                ball(palm, 1.3, palette.skin),
             ],
             palette.skin_flesh(),
         );
-        self.toes(sculpt, palette, palm, ahead, 4, 1.25);
+        self.toes(sculpt, palette, palm, ahead, 4, 1.4);
     }
 
     fn hind_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
         let (swing, lift) = Self::step(pose, if side > 0.0 { PI } else { 0.0 });
         let hips = HEAD_LENGTH + 0.72 * BODY_LENGTH;
-        let hip = self.at(hips, side * 2.6, 6.4);
-        let knee = self.at(hips - 4.6 - 0.5 * swing, side * 4.6, 4.2 + 0.4 * lift);
-        let heel = self.at(hips + 0.8 - swing, side * 5.0, 1.3 + 1.4 * lift);
-        let sole = self.at(hips - 4.6 - swing, side * 5.7, 0.8 + 0.7 * lift);
-        let thigh = [ball(hip, 4.3, palette.fur), ball(knee, 2.7, palette.fur)];
+        let hip = self.at(hips, side * 3.0, 6.6);
+        let knee = self.at(hips - 3.6 - 0.5 * swing, side * 5.4, 4.6 + 0.4 * lift);
+        let heel = self.at(hips + 0.6 - swing, side * 5.8, 1.5 + 1.4 * lift);
+        let sole = self.at(hips - 4.2 - swing, side * 6.7, 1.1 + 0.7 * lift);
+        let thigh = [ball(hip, 5.0, palette.fur), ball(knee, 3.3, palette.fur)];
         sculpt.limb(&thigh, palette.fur_flesh(1.6));
-        let shank = [ball(knee, 2.0, palette.fur), ball(heel, 1.1, palette.fur)];
+        let shank = [ball(knee, 2.5, palette.fur), ball(heel, 1.4, palette.fur)];
         sculpt.limb(&shank, palette.fur_flesh(1.6));
         sculpt.limb(
-            &[ball(heel, 0.8, palette.skin), ball(sole, 1.0, palette.skin)],
+            &[
+                ball(heel, 1.1, palette.skin),
+                ball(sole, 1.35, palette.skin),
+            ],
             palette.skin_flesh(),
         );
         let ahead = self.body.direction(1.0, side * 0.15).extend(0.0);
@@ -460,13 +501,10 @@ impl Model {
         for i in 0..count {
             let spread = 2.0 * i as f32 / (count - 1) as f32 - 1.0;
             let way = (ahead + across * 0.6 * spread).normalize();
-            let from = palm + across * 0.55 * spread;
-            let tip = palm + across * 0.4 * spread + way * (0.6 + length);
+            let from = palm + across * 0.8 * spread;
+            let tip = palm + across * 0.7 * spread + way * (0.6 + length);
             sculpt.limb(
-                &[
-                    ball(from, 0.42, palette.skin),
-                    ball(tip, 0.34, palette.skin),
-                ],
+                &[ball(from, 0.6, palette.skin), ball(tip, 0.5, palette.skin)],
                 palette.skin_flesh(),
             );
         }
@@ -491,20 +529,24 @@ impl Model {
         let sniff = 0.5 * (pose.clock * 11.0).sin() * (1.0 - pose.curl);
         for side in [-1.0, 1.0] {
             // They are hidden behind the head at their roots or in front of it.
-            let outward = self.head_direction(Vec3::new(0.5, side * 0.8, 0.2));
+            let outward = self.head_direction(Vec3::new(0.5, side * 0.8, -0.2));
             if (outward.dot(TO_VIEWER) > 0.0) != near {
                 continue;
             }
             let (pad, r) = JAW[1];
-            for (ahead, up) in [(2.0, 2.6), (0.0, 1.2), (-2.4, -0.2), (-1.0, -1.6)] {
-                let root = Vec3::new(pad.x, side * (pad.y + 0.8 * r), pad.z + 0.15 * up);
+            for (ahead, up) in [(1.4, 2.4), (-0.6, 0.6), (-2.6, -1.2)] {
+                let root = Vec3::new(
+                    pad.x + 0.3 * ahead,
+                    side * (pad.y + 0.8 * r),
+                    pad.z + 0.4 * up,
+                );
                 let bow = root + Vec3::new(0.35 * ahead, side * 4.0, 0.5 * up + 0.6);
                 let tip = root + Vec3::new(ahead - 2.0 + sniff, side * 8.0, up + sniff);
                 let [root, bow, tip] = [root, bow, tip].map(|p| project(self.on_head(p)));
                 let mut path = PathBuilder::new();
                 path.move_to(root.x, root.y);
                 path.quad_to(bow.x, bow.y, tip.x, tip.y);
-                canvas.stroke(&finish(path), 0.36, fade(coat.outline, 0.6));
+                canvas.stroke(&finish(path), 0.28, fade(coat.outline, 0.5));
             }
         }
     }

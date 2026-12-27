@@ -94,7 +94,7 @@ fn the_hot_spot_is_at_the_nose_whichever_way_it_faces() {
             (-3..=3).any(|y| {
                 let pixel = pixmap.pixel((middle + x) as u32, (middle + y) as u32);
                 let color = pixel.unwrap().demultiply();
-                color.red() > color.green().saturating_add(30)
+                color.red() > color.green().saturating_add(50)
             })
         });
         assert!(pink, "the nose is hidden, heading {heading}");

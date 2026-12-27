@@ -572,9 +572,9 @@ impl Sample {
         let light = self.normal.normalize_or(Vec3::Z).dot(LIGHT);
         // Shade is cooler than the light, and there is more of it close to the
         // ground.
-        let ground = 0.35 * (1.0 - smoothstep(0.0, 6.0, height(y, self.near)));
+        let ground = 0.25 * (1.0 - smoothstep(0.0, 6.0, height(y, self.near)));
         let lit = smoothstep(-0.45, 0.8, light) - ground;
-        let shade = self.color * Vec3::new(0.70, 0.62, 0.72);
+        let shade = self.color * Vec3::new(0.78, 0.70, 0.78);
         let color = mix(shade, self.color, lit.max(0.0));
         mix(color, Vec3::ONE, 0.35 * smoothstep(0.7, 1.05, light))
     }

@@ -21,10 +21,10 @@ use std::time::Duration;
 pub const TAIL_JOINTS: usize = 11;
 
 /// From the tip of the nose to where the skull sits on the spine.
-pub(crate) const HEAD_LENGTH: f32 = 12.0;
+pub(crate) const HEAD_LENGTH: f32 = 14.0;
 /// From there to the root of the tail.
-pub(crate) const BODY_LENGTH: f32 = 26.0;
-const TAIL_SEGMENT: f32 = 3.5;
+pub(crate) const BODY_LENGTH: f32 = 19.0;
+const TAIL_SEGMENT: f32 = 3.4;
 
 /// How far the head may turn relative to the body, in radians.
 const MAX_BEND: f32 = 1.15;
@@ -83,7 +83,7 @@ pub enum Role {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
-    /// 1.0 is a mouse about 38 logical pixels long, not counting the tail.
+    /// 1.0 is a mouse about 35 logical pixels long, not counting the tail.
     pub size: f32,
     pub sleep_after: Duration,
     pub role: Role,
