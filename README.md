@@ -18,7 +18,11 @@ corners and trails its tail.
 | scroll | runs in a wheel, down the page or up |
 | do nothing | grooms itself, then curls up and sleeps |
 
+On Windows it does not replace the pointer yet, but runs after it.
+
 ## Requirements
+
+### Linux
 
 [Hyprland](https://hypr.land) with a **Lua** configuration (developed against
 0.57). Wayland does not tell ordinary programs where the cursor is or when a
@@ -28,7 +32,14 @@ IPC sockets. It needs no root, no `input` group and no Hyprland permission rule.
 Versions of Hyprland that are configured with `hyprland.conf` are untested, and
 other compositors are not supported.
 
+### Windows
+
+Windows 10, version 1703 or later, or Windows 11, on a 64-bit PC. So far it has only
+been tried under Wine.
+
 ## Use
+
+### Linux
 
 ```sh
 cargo install --path .
@@ -44,10 +55,20 @@ hl.on("hyprland.start", function() hl.exec_cmd("cheese-pointer") end)
 `pkill -USR1 cheese-pointer` pauses it, giving you the normal cursor back, and
 resumes it. `pkill cheese-pointer` ends it.
 
+### Windows
+
+Start `cheese-pointer.exe`; there is nothing to install. The icon of a mouse next to
+the clock has a menu to pause and to quit. Windows may hide it behind the arrow
+there.
+
+To start it with Windows, put a shortcut to it into the folder that opens when you
+press Win+R and enter `shell:startup`.
+
 ## Settings
 
 On the command line (see `cheese-pointer --help`) or in
-`~/.config/cheese-pointer/config.toml`:
+`~/.config/cheese-pointer/config.toml`, which is
+`%APPDATA%\cheese-pointer\config.toml` on Windows:
 
 ```toml
 size = 1.0         # 0.5 to 6
@@ -61,6 +82,8 @@ sleep_after = 20   # seconds
 follow = false     # true: keep the normal cursor, the mouse runs after it
 cheese = false     # true: the cursor is a piece of cheese, the mouse runs after it
 ```
+
+On Windows, `follow` is always on and `cheese` is not available.
 
 ## What it does to your Hyprland session
 
@@ -78,9 +101,29 @@ notices that its overlay has gone and undoes it by itself.
 - It appears in screenshots and recordings.
 - There is no sound.
 
+On Windows also:
+
+- The normal cursor always stays, as there is no documented way to hide it
+  everywhere.
+- Windows may not tell cheese-pointer about clicks in programs that run as
+  administrator.
+- The mouse is not shown above games that have the screen to themselves, nor on the
+  lock screen.
+
 ## Code
 
 `src/pet` (movement) and `src/render` (a small 3D model with its own renderer)
-are free of any windowing system; `src/wayland` drives them. A macOS port would
-add a sibling of `src/wayland`. `cargo run --example contact_sheet` draws all
-moods into a PNG.
+are free of any windowing system; `src/wayland` and `src/windows` drive them. A
+macOS port would add a sibling of those. `cargo run --example contact_sheet` draws
+all moods into a PNG.
+
+The program for Windows can be built on Linux, with [Zig](https://ziglang.org) as
+the linker:
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+cargo install cargo-zigbuild
+cargo zigbuild --release --target x86_64-pc-windows-gnu
+```
+
+It is `target/x86_64-pc-windows-gnu/release/cheese-pointer.exe` then.
