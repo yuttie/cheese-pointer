@@ -178,6 +178,24 @@ fn it_only_asks_for_every_frame_while_something_moves() {
 }
 
 #[test]
+fn grooming_is_a_smooth_motion() {
+    let mut pet = pet(Role::Pointer);
+    let here = Vec2::new(500.0, 500.0);
+    let raised = |pet: &Pet| pet.pose().groom;
+    run(&mut pet, GROOM_START - 0.1, here);
+    assert_eq!(raised(&pet), 0.0);
+    assert!(pet.frame_budget().is_some());
+    run(&mut pet, 0.1 + GROOM_RAISE / 2.0, here);
+    assert!((0.3..0.7).contains(&raised(&pet)));
+    assert_eq!(pet.frame_budget(), None);
+    run(&mut pet, GROOM_RAISE, here);
+    assert_eq!(raised(&pet), 1.0);
+    run(&mut pet, GROOM_LENGTH, here);
+    assert_eq!(raised(&pet), 0.0);
+    assert!(pet.frame_budget().is_some());
+}
+
+#[test]
 fn scrolling_puts_it_into_a_wheel_for_a_while() {
     let mut pet = pet(Role::Pointer);
     let here = Vec2::new(500.0, 500.0);

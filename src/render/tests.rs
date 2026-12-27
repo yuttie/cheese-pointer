@@ -228,6 +228,52 @@ fn assert_the_nose_is_at_the_hot_spot(
     );
 }
 
+/// The farthest that any joint of its forelegs gets within a frame, as seen from the
+/// nose at size 1.0. It is left alone, but for moving on at `speed` pixels a frame
+/// and for `events`, both `at` a time.
+fn fastest_foreleg(settings: Settings, at: f32, speed: f32, events: &[Event]) -> f32 {
+    let mut pet = Pet::new(settings, Vec2::ZERO);
+    let joints = |pet: &Pet| {
+        let pose = pet.pose();
+        let model = Model::new(pet, &pose);
+        [-1.0, 1.0].map(|side| model.front_leg_at(&pose, side).0)
+    };
+    let (mut cursor, mut fastest) = (Vec2::ZERO, 0.0_f32);
+    let mut before = joints(&pet);
+    let start = (at / FRAME.as_secs_f32()) as usize;
+    for i in 0..start + 180 {
+        if (start..start + 60).contains(&i) {
+            cursor.x -= speed;
+        }
+        pet.update(FRAME, cursor, if i == start { events } else { &[] });
+        let now = joints(&pet);
+        for (before, now) in before.iter().flatten().zip(now.iter().flatten()) {
+            fastest = fastest.max(before.distance(*now));
+        }
+        before = now;
+    }
+    fastest
+}
+
+#[test]
+fn its_forepaws_do_not_jump_to_its_face_and_back() {
+    let click = [Event::Press(Button::Left), Event::Release(Button::Left)];
+    for settings in builds() {
+        // Long enough to groom twice and to fall asleep.
+        let alone = fastest_foreleg(settings, 21.0, 0.0, &[]);
+        assert!(alone < 1.2, "{alone}, {settings:?}");
+
+        // Whatever makes it stop is no faster than when it was not grooming.
+        for (speed, events) in [(1.0, &[][..]), (0.0, &click)] {
+            let usual = fastest_foreleg(settings, 4.0, speed, events);
+            for at in [5.1, 5.3, 6.4, 7.5] {
+                let fastest = fastest_foreleg(settings, at, speed, events);
+                assert!(fastest < usual + 0.5, "{at}: {fastest}, {settings:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn it_casts_a_shadow_to_the_lower_right() {
     let mut pet = Pet::new(Settings::default(), Vec2::ZERO);

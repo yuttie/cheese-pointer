@@ -730,11 +730,12 @@ impl Model {
         sculpt.smooth_limb(&rim, flesh);
     }
 
-    fn front_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
+    /// Where the shoulder, the elbow, the wrist and the palm of a foreleg are, and
+    /// which way its toes point.
+    pub fn front_leg_at(&self, pose: &Pose, side: f32) -> ([Vec3; 4], Vec3) {
         let girth = self.build.girth;
-        // Fat spreads the legs and thickens them where they join the trunk.
+        // Fat spreads the legs.
         let apart = side * girth * (1.0 + 0.55 * self.build.fat);
-        let thick = girth * (1.0 + 0.6 * self.build.fat);
         let step = pose.gait.forefoot(side > 0.0);
         let (swing, lift) = (step.ahead, step.up);
         let chest = self.build.head;
@@ -748,20 +749,35 @@ impl Model {
         ) + self.leaning(0.1) * 0.5;
         let (spine, off_ground) = &self.forefeet[usize::from(side > 0.0)];
         let stand = |behind, side, up| self.on(spine, behind, side, up + off_ground);
-        let (wrist, palm, ahead) = if pose.grooming {
-            let rub = 1.1 * (pose.clock * 15.0 + side).sin();
-            (
-                self.on_head(Vec3::new(6.0, side * 4.0, -5.6)),
-                self.on_head(Vec3::new(9.8 + rub, side * 2.8, -4.0 + 0.6 * rub)),
-                self.head_direction(Vec3::new(0.7, -side * 0.35, 0.6)),
-            )
-        } else {
-            (
-                stand(paw + 1.6 * girth, 4.7 * apart, 1.9 * girth + lift),
-                stand(paw, 4.8 * apart, 1.2 * girth + lift),
-                spine.head.direction(1.0, side * 0.12).extend(0.0),
-            )
-        };
+        let wrist = stand(paw + 1.6 * girth, 4.7 * apart, 1.9 * girth + lift);
+        let palm = stand(paw, 4.8 * apart, 1.2 * girth + lift);
+        let ahead = spine.head.direction(1.0, side * 0.12).extend(0.0);
+
+        // Grooming, it rubs its face.
+        let rub = 1.1 * (pose.clock * 15.0 + side).sin();
+        let raised_wrist = self.on_head(Vec3::new(6.0, side * 4.0, -5.6));
+        let raised_palm = self.on_head(Vec3::new(9.8 + rub, side * 2.8, -4.0 + 0.6 * rub));
+        // The elbow keeps to the outside and below, or the arm would get longer.
+        let bent = self.at(chest, 1.2 * apart, -1.4 * girth) - self.at(chest, 0.0, 0.0);
+        let raised_elbow = shoulder.midpoint(raised_wrist) + bent;
+        let raised_ahead = self.head_direction(Vec3::new(0.7, -side * 0.35, 0.6));
+        let joints = [
+            shoulder,
+            elbow.lerp(raised_elbow, pose.groom),
+            wrist.lerp(raised_wrist, pose.groom),
+            palm.lerp(raised_palm, pose.groom),
+        ];
+        (
+            joints,
+            ahead.lerp(raised_ahead, pose.groom).normalize_or(ahead),
+        )
+    }
+
+    fn front_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
+        let girth = self.build.girth;
+        // Fat thickens the legs where they join the trunk.
+        let thick = girth * (1.0 + 0.6 * self.build.fat);
+        let ([shoulder, elbow, wrist, palm], ahead) = self.front_leg_at(pose, side);
         let arm = [
             ball(shoulder, 3.0 * thick, palette.fur),
             ball(elbow, 2.1 * thick, palette.fur),

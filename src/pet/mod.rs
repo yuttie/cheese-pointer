@@ -36,6 +36,10 @@ const TAIL_BEND: f32 = 0.42;
 const GROOM_PERIOD: f32 = 9.0;
 const GROOM_START: f32 = 5.0;
 const GROOM_LENGTH: f32 = 2.4;
+/// How long it takes to raise the forepaws to the face, and to put them down again
+/// when something else comes up.
+const GROOM_RAISE: f32 = 0.4;
+const GROOM_DROP: f32 = 0.15;
 
 /// In companion mode, how close the mouse comes to the cursor before it stops,
 /// and how far the cursor has to get away before it sets off again.
@@ -150,6 +154,9 @@ pub struct Pet {
     curl: f32,
     curl_side: f32,
 
+    /// 0 is forepaws on the ground, 1 is forepaws at the face.
+    groom: f32,
+
     // These count down to zero.
     poke: f32,
     lash: f32,
@@ -207,6 +214,7 @@ impl Pet {
             chasing: false,
             curl: 0.0,
             curl_side: 1.0,
+            groom: 0.0,
             poke: 0.0,
             lash: 0.0,
             lash_side: 0.0,
@@ -272,6 +280,7 @@ impl Pet {
         self.update_wheel(dt);
         self.update_gait(moved, dt);
         self.update_curl(dt);
+        self.update_groom(dt);
         self.update_lash(dt);
         self.update_spine(dt);
         self.update_tail(dt);
@@ -520,6 +529,17 @@ impl Pet {
         }
     }
 
+    fn update_groom(&mut self, dt: f32) {
+        let change = if self.mood() == Mood::Grooming {
+            dt / GROOM_RAISE
+        } else if self.still_for > 0.0 {
+            -dt / GROOM_RAISE
+        } else {
+            -dt / GROOM_DROP
+        };
+        self.groom = (self.groom + change).clamp(0.0, 1.0);
+    }
+
     fn update_particles(&mut self, dt: f32) {
         if self.mood() == Mood::Asleep && self.curl > 0.8 {
             self.next_z -= dt;
@@ -553,6 +573,7 @@ impl Pet {
         let in_motion = self.speed > 2.0
             || (self.cheese().is_some() && self.cursor_moved > 0.0)
             || self.gait.going > 0.02
+            || self.groom > 0.0
             || self.poke
                 + self.lash
                 + self.chomp
@@ -565,7 +586,7 @@ impl Pet {
             || self.particles.iter().any(|p| p.kind != ParticleKind::Z);
         match self.mood() {
             _ if in_motion => None,
-            Mood::Grooming => Some(Duration::from_millis(33)),
+            Mood::Grooming => None,
             Mood::Awake => Some(Duration::from_millis(50)),
             Mood::Asleep if self.curl < 0.95 => Some(Duration::from_millis(33)),
             Mood::Asleep => Some(Duration::from_millis(100)),
@@ -634,7 +655,8 @@ impl Pet {
             squeak: 1.0 - self.squeak / 0.45,
             squeaking: self.squeak > 0.0,
             startle: self.startle / 0.55,
-            grooming: self.mood() == Mood::Grooming,
+            // It starts and stops gently.
+            groom: self.groom * self.groom * (3.0 - 2.0 * self.groom),
             eyes_shut: asleep || (self.clock % 3.7) < 0.12,
             ears_back: (self.speed / 1800.0).min(1.0),
             carrying: self.carrying,
@@ -662,7 +684,8 @@ pub(crate) struct Pose {
     pub squeak: f32,
     pub squeaking: bool,
     pub startle: f32,
-    pub grooming: bool,
+    /// See [`Pet::groom`].
+    pub groom: f32,
     pub eyes_shut: bool,
     pub ears_back: f32,
     pub carrying: bool,
