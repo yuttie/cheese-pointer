@@ -5,7 +5,8 @@ mod wayland;
 
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
-    wayland::run(config::Config::default())
+    let args = <config::Args as clap::Parser>::parse();
+    wayland::run(config::Config::load(args)?)
 }
 
 #[cfg(not(target_os = "linux"))]
