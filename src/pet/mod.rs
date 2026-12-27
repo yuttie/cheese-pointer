@@ -324,6 +324,25 @@ impl Pet {
         }
     }
 
+    /// Moves everything, including where the cursor was last, by a distance on the
+    /// screen without that counting as a movement. This is for a caller whose
+    /// logical space changes, such as with the scale of the display.
+    pub fn shift(&mut self, by: Vec2) {
+        self.tip += by;
+        self.cursor += by;
+        let by = camera::to_ground(by);
+        let joints = [&mut self.nose, &mut self.neck, &mut self.rump];
+        for place in (joints.into_iter())
+            .chain(&mut self.tail)
+            .chain(&mut self.held_from)
+        {
+            *place += by;
+        }
+        for particle in &mut self.particles {
+            particle.at += by.extend(0.0);
+        }
+    }
+
     fn move_nose(&mut self, cursor: Vec2, dt: f32) {
         if self.settings.role == Role::Pointer {
             self.tip = cursor;
