@@ -214,7 +214,10 @@ impl Overlays {
             // The subsurfaces are synchronised: their new pictures and their new
             // positions all take effect with this commit of their parent.
             let parent = view.layer.wl_surface();
-            parent.frame(qh, FrameCallbackData(parent.clone()));
+            // Each callback has everything drawn again, so there must be only one.
+            if !submitted {
+                parent.frame(qh, FrameCallbackData(parent.clone()));
+            }
             parent.commit();
             submitted = true;
         }
