@@ -13,7 +13,7 @@ use super::wheel::Wheel;
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project};
 use crate::pet::{Build, Pet, Pose, TAIL_JOINTS};
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
 
@@ -113,6 +113,49 @@ impl Poke {
 
 const fn poke(ahead: f32, up: f32, nod: f32) -> Poke {
     Poke { ahead, up, nod }
+}
+
+/// The tail has struck when this much of the lash is over.
+pub(super) const LASHED: f32 = 0.35;
+
+/// Swings the tail over the back until its tip strikes `target`, and back again.
+pub(super) fn lash(rest: [Vec3; TAIL_JOINTS], target: Vec3, progress: f32) -> [Vec3; TAIL_JOINTS] {
+    /// The arc over the back, in radians. It is high enough not to touch it.
+    const ARC: f32 = 3.2;
+    /// How much later the tip moves than the root, which makes it a lash.
+    const LAG: f32 = 0.1;
+    if progress >= 1.0 {
+        return rest;
+    }
+    const LINKS: f32 = (TAIL_JOINTS - 1) as f32;
+    let way = target - rest[0];
+    let ahead = way.xy().normalize_or(Vec2::NEG_Y);
+    let bend = ARC / LINKS;
+    // A tail is only as long as the body, so it has to stretch.
+    let link = way.length() * (bend / 2.0).sin() / (ARC / 2.0).sin();
+    // Angles are from the ground behind, over the zenith, to the ground ahead.
+    let first = PI - way.z.atan2(way.xy().length()) - ARC / 2.0;
+
+    let mut tail = rest;
+    for i in 1..TAIL_JOINTS {
+        let along = (i as f32 - 0.5) / LINKS;
+        let swing = |t: f32| t * t * (3.0 - 2.0 * t);
+        let up = ((progress - LAG * along) / (LASHED - LAG)).clamp(0.0, 1.0);
+        let down = ((progress + LAG * along - 0.55) / (1.0 - 0.55)).clamp(0.0, 1.0);
+        // It gets faster and faster until it strikes.
+        let raised = up.powf(1.6) * (1.0 - swing(down));
+
+        let lying = rest[i] - rest[i - 1];
+        let flat = lying.xy();
+        let mix = |a: f32, b: f32| a + (b - a) * raised;
+        let angle = mix(lying.z.atan2(flat.length()), first + ARC * along);
+        // It only stretches when it is about to strike.
+        let length = lying.length() + (link - lying.length()) * raised.powi(3);
+        let back = flat.normalize_or(-ahead).lerp(-ahead, raised);
+        let (sin, cos) = angle.sin_cos();
+        tail[i] = tail[i - 1] + (back.normalize_or(-ahead) * cos).extend(sin) * length;
+    }
+    tail
 }
 
 pub struct Model {
@@ -223,6 +266,7 @@ impl Model {
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.startle,
         };
         model.nose = model.on_head(NOSE);
+        model.tail = lash(tail, model.nose, pose.lash);
         let neck = model.on_head(Vec3::ZERO);
         model.poke = Poke::at(pose.poke);
         model.pitch += model.poke.nod;
@@ -785,14 +829,16 @@ impl Model {
 
     /// A ring spreads from where the nose has hit.
     fn hit(&self, canvas: &mut Canvas, pose: &Pose) {
-        let t = (pose.poke - STRIKE) / (1.0 - STRIKE);
-        if !(0.0..1.0).contains(&t) {
-            return;
+        for (progress, strike) in [(pose.poke, STRIKE), (pose.lash, LASHED)] {
+            let t = (progress - strike) / (1.0 - strike);
+            if !(0.0..1.0).contains(&t) {
+                continue;
+            }
+            let r = 4.0 + 12.0 * t.sqrt();
+            let ring = disc(self.nose, Vec3::X * r, Vec3::Y * r);
+            canvas.stroke(&ring, 3.4, fade(Color::WHITE, 1.0 - t));
+            canvas.stroke(&ring, 1.6, fade(INK, 1.0 - t));
         }
-        let r = 4.0 + 12.0 * t.sqrt();
-        let ring = disc(self.nose, Vec3::X * r, Vec3::Y * r);
-        canvas.stroke(&ring, 3.4, fade(Color::WHITE, 1.0 - t));
-        canvas.stroke(&ring, 1.6, fade(INK, 1.0 - t));
     }
 
     fn squeak(&self, canvas: &mut Canvas, pose: &Pose) {
