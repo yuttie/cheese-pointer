@@ -99,10 +99,15 @@ pub struct Wheel {
 impl Wheel {
     pub fn new(nose: Facing, build: &Build, pose: &Pose) -> Self {
         let behind_nose = (build.head + build.trunk) / 2.0 + 2.5;
+        let mut forward = nose.forward;
+        // The stroke of the rim has gaps when it is seen exactly edge-on.
+        if forward.x.abs() < 0.01 {
+            forward.x = 0.01 * pose.wheel_side;
+        }
         Self {
             base: Facing {
                 at: nose.at - nose.forward * behind_nose,
-                forward: nose.forward,
+                forward,
             },
             behind_nose,
             angle: pose.wheel_angle,

@@ -557,24 +557,36 @@ fn the_floor_of_the_wheel_moves_with_the_page() {
 #[test]
 fn the_rim_of_the_wheel_has_no_gaps() {
     const SCALE: f32 = 2.0;
-    for way in [1, -1] {
-        // Far from the corner of the screen, where numbers are less exact.
-        let here = Vec2::new(3800.0, 2100.0);
-        let mut pet = Pet::new(Settings::default(), here);
+    // Far from the corner of the screen, where numbers are less exact.
+    let here = Vec2::new(3800.0, 2100.0);
+    // How far the pointer moves in a frame, where it scrolls, and since when to look.
+    for (step, way, from) in [
+        (Vec2::ZERO, 1, 69),
+        (Vec2::ZERO, -1, 69),
+        (Vec2::new(-2.0, 2.6), 1, 20),
+    ] {
+        let mut pet = Pet::new(Settings::default(), here - Vec2::X * 60.0);
+        for i in 0..60 {
+            pet.update(FRAME, here - Vec2::X * (60 - i) as f32, &[]);
+        }
         for i in 0..70 {
             let scroll = [Event::Scroll(way)];
             let events = if i % 15 == 0 { &scroll[..] } else { &[] };
-            pet.update(FRAME, here, events);
-        }
-        let model = Model::new(&pet, &pet.pose());
-        let pixmap = picture(&pet, SCALE);
-        let middle = Vec2::splat(pet.reach().ceil());
-        for side in [-HALF_WIDTH, HALF_WIDTH] {
-            for i in 0..200 {
-                let point = model.wheel.on_rim(i as f32 / 200.0 * TAU, side);
+            pet.update(FRAME, here + step * i as f32, events);
+            if i < from {
+                continue;
+            }
+            let model = Model::new(&pet, &pet.pose());
+            let pixmap = picture(&pet, SCALE);
+            let middle = Vec2::splat(pet.reach().ceil());
+            for (side, k) in [-HALF_WIDTH, HALF_WIDTH]
+                .iter()
+                .flat_map(|side| (0..200).map(move |k| (*side, k)))
+            {
+                let point = model.wheel.on_rim(k as f32 / 200.0 * TAU, side);
                 let at = (project(point) - project(model.nose) + middle) * SCALE;
                 let alpha = alpha(&pixmap, at.x as u32, at.y as u32);
-                assert!(alpha > 200, "{way}, {side}: {alpha} at {at}");
+                assert!(alpha > 200, "{way}, {side}, frame {i}: {alpha} at {at}");
             }
         }
     }
