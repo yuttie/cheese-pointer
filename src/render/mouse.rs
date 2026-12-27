@@ -15,7 +15,7 @@ use crate::camera::{TO_VIEWER, project, seen_at};
 use crate::pet::lash::{Footing, STRIKE, hop};
 use crate::pet::{Build, POKED, Pet, Pose, TAIL_JOINTS};
 use glam::{Vec2, Vec3};
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 use tiny_skia::{Color, PathBuilder};
 
 /// How long the head is in the description of its parts below. That of the trunk
@@ -160,6 +160,7 @@ pub(super) fn lash(
     let link = way.length() * (arc / LINKS / 2.0).sin() / (arc / 2.0).sin();
 
     let mut tail = rest;
+    let mut from = 0.0;
     for i in 1..TAIL_JOINTS {
         let along = (i as f32 - 0.5) / LINKS;
         let up = ((progress - START - LAG * along) / (STRIKE - START - LAG)).clamp(0.0, 1.0);
@@ -169,11 +170,11 @@ pub(super) fn lash(
 
         let lying = rest[i] - rest[i - 1];
         let mix = |a: f32, b: f32| a + (b - a) * swung;
-        // Angles are from behind, over `out`, to the target.
-        let angle = mix(
-            lying.dot(out).atan2(-lying.dot(ahead)),
-            PI + arc * (along - 0.5),
-        );
+        // Angles are from behind, over `out`, to the target. A tail that is wrapped
+        // around the body may go past either end, so count on from the link before.
+        let angle = lying.dot(out).atan2(-lying.dot(ahead));
+        from += (angle - from + PI).rem_euclid(TAU) - PI;
+        let angle = mix(from, PI + arc * (along - 0.5));
         let tilt = (lying.dot(aside) / lying.length()).clamp(-1.0, 1.0).asin() * (1.0 - swung);
         // It only stretches when it is about to strike.
         let length = lying.length() + (link - lying.length()) * swung.powi(3);
@@ -315,15 +316,15 @@ impl Model {
         // Neither has it a firm stand in the wheel nor does it need one.
         let hop_height = 5.0 * pose.lash_side.abs() * (1.0 - pose.wheel);
         let foot = |foot: Footing| (spine(foot.thrown), 0.7 * hop_height * foot.lift);
-        let wheel = Wheel::new(head, pet.build(), pose.wheel_angle, pose.wheel);
+        let at_rest = spine(Vec3::ZERO).head;
+        let wheel = Wheel::new(at_rest, pet.build(), pose.wheel_angle, pose.wheel);
         let tail = std::array::from_fn(|i| {
             let height = 0.9 + 2.5 * (1.0 - i as f32 / 4.0).max(0.0).powi(2);
             // A tail is never quite straight, but it keeps its shape.
             let along = pet.tail[i.max(1)] - pet.tail[i.max(1) - 1];
             let bow = 1.5 * (i as f32 / TAIL_JOINTS as f32 * 1.6 * PI).sin();
             let lying = place(pet.tail[i]) + along.normalize_or_zero().perp() * bow;
-            let lying = lying.extend(height);
-            lying.lerp(wheel.tail_joint(i, pose.clock), pose.wheel)
+            lying.extend(height)
         });
         let mut model = Self {
             nose: Vec3::ZERO,
@@ -349,15 +350,20 @@ impl Model {
         for (i, joint) in model.tail.iter_mut().enumerate() {
             joint.z += model.hop * (1.0 - i as f32 / 4.0).max(0.0);
         }
-        // Over the back, the arc has to be high enough not to touch it.
-        let (target, out, arc) = if pose.lash_side == 0.0 {
-            (model.nose, Vec3::Z, 3.2)
+        // The wheel may come or go while it lashes its tail, which it only does the
+        // way that it began.
+        let mut in_wheel = std::array::from_fn(|i| model.wheel.tail_joint(i, pose.clock));
+        if pose.lash_side == 0.0 {
+            // Over the back, the arc has to be high enough not to touch it.
+            in_wheel = lash(in_wheel, model.nose, Vec3::Z, 3.2, pose.lash);
         } else {
-            let side = body.forward.perp() * pose.lash_side;
+            let side = (body.forward.perp() * pose.lash_side).extend(0.3);
             // It strikes the ground, right where the user sees the hot spot.
-            (seen_at(model.nose, 0.9), side.extend(0.3), 2.6)
-        };
-        model.tail = lash(model.tail, target, out, arc, pose.lash);
+            model.tail = lash(model.tail, seen_at(model.nose, 0.9), side, 2.6, pose.lash);
+        }
+        for (joint, in_wheel) in model.tail.iter_mut().zip(in_wheel) {
+            *joint = joint.lerp(in_wheel, pose.wheel);
+        }
         let neck = model.on_head(Vec3::ZERO);
         let (poked, dodged) = (
             Poke::at(pose.poke, pose.poke_before),

@@ -437,13 +437,17 @@ impl Pet {
         self.lash = lash::TIME;
         // The side that is closer to the viewer.
         self.lash_side = if self.nose.x < self.rump.x { -1.0 } else { 1.0 };
-        // There is no room for the body in the wheel.
-        self.lash_side *= f32::from(self.wheel == 0.0);
+        if self.wheel_left > 0.0 {
+            // There is no room for the body in the wheel, which stays until it is done.
+            self.lash_side = 0.0;
+            self.wheel_left = self.wheel_left.max(lash::TIME);
+        }
     }
 
     fn update_lash(&mut self, dt: f32) {
         // If it has to strike again, it hurries to get back into its place.
-        let hurry = if self.lash_again { 2.5 } else { 1.0 };
+        let back = self.lash_progress() > lash::STRIKE;
+        let hurry = if self.lash_again && back { 2.5 } else { 1.0 };
         self.lash = (self.lash - hurry * dt).max(0.0);
         if self.lash == 0.0 && self.lash_again {
             self.lash_again = false;
