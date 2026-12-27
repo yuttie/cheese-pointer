@@ -198,6 +198,15 @@ fn it_only_asks_for_every_frame_while_something_moves() {
 }
 
 #[test]
+fn its_legs_are_soon_at_rest_after_a_warp() {
+    for far in [100.0, 3000.0] {
+        let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
+        run(&mut pet, 0.7, Vec2::X * far);
+        assert!(pet.gait.going < 0.02, "{far}: {}", pet.gait.going);
+    }
+}
+
+#[test]
 fn whatever_interrupts_the_grooming_puts_the_forepaws_down_quickly() {
     let here = Vec2::ZERO;
     for event in [

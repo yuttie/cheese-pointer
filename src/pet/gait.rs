@@ -111,6 +111,9 @@ impl Gait {
         }
         let travelled = travelled / self.scale;
         self.speed += (travelled / dt - self.speed) * ease(12.0, dt);
+        // It has no faster gait than the last. A cursor that has jumped must not keep
+        // the legs going for long.
+        self.speed = self.speed.min(MANNERS[MANNERS.len() - 1].speed);
         let strides = (travelled / Manner::at(self.speed).stride).min(MOST_STRIDES * dt);
         self.done = (self.done + strides).fract();
         self.going += (f32::from(self.speed > 2.0) - self.going) * ease(16.0, dt);
