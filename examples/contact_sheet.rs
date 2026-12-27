@@ -85,7 +85,7 @@ fn main() {
         after(
             1.0,
             |t| Vec2::new((-400.0 * t).max(-90.0), 0.0),
-            &[(0.86, press)],
+            &[(0.77, press)],
         ),
         after(
             1.0,

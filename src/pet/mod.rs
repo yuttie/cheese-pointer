@@ -46,6 +46,9 @@ pub(crate) const WHEEL_RADIUS: f32 = 33.0;
 
 const DRAG_THRESHOLD: f32 = 6.0;
 
+/// How long it takes to poke at something with the nose, in seconds.
+const POKE: f32 = 0.48;
+
 /// How long the wheel stays after the last scroll event. Hyprland reports
 /// scrolling at most every 0.3 s by default, so this has to bridge that.
 const WHEEL_STAY: f32 = 0.9;
@@ -133,6 +136,7 @@ pub struct Pet {
     curl_side: f32,
 
     // These count down to zero.
+    poke: f32,
     chomp: f32,
     squeak: f32,
     startle: f32,
@@ -177,6 +181,7 @@ impl Pet {
             chasing: false,
             curl: 0.0,
             curl_side: 1.0,
+            poke: 0.0,
             chomp: 0.0,
             squeak: 0.0,
             startle: 0.0,
@@ -237,6 +242,7 @@ impl Pet {
         self.update_particles(dt);
 
         for timer in [
+            &mut self.poke,
             &mut self.chomp,
             &mut self.squeak,
             &mut self.startle,
@@ -272,9 +278,8 @@ impl Pet {
     fn react(&mut self, event: Event) {
         match event {
             Event::Press(Button::Left) => {
-                self.chomp = 0.26;
+                self.poke = POKE;
                 self.held_from = Some(self.nose);
-                self.spawn_crumbs(5);
             },
             Event::Release(Button::Left) => {
                 self.held_from = None;
@@ -437,7 +442,8 @@ impl Pet {
     pub fn frame_budget(&self) -> Option<Duration> {
         let in_motion = self.speed > 2.0
             || self.gait.going > 0.02
-            || self.chomp + self.squeak + self.startle + self.wheel + self.wheel_left > 0.0
+            || self.poke + self.chomp + self.squeak + self.startle + self.wheel + self.wheel_left
+                > 0.0
             || (self.mood() != Mood::Asleep && self.curl > 0.0)
             || self.particles.iter().any(|p| p.kind != ParticleKind::Z);
         match self.mood() {
@@ -495,6 +501,7 @@ impl Pet {
             gait: self.gait,
 
             curl: self.curl,
+            poke: 1.0 - self.poke / POKE,
             chomp: pulse(self.chomp, 0.26),
             squeak: 1.0 - self.squeak / 0.45,
             squeaking: self.squeak > 0.0,
@@ -513,6 +520,8 @@ pub(crate) struct Pose {
     pub clock: f32,
     pub gait: Gait,
     pub curl: f32,
+    /// Progress from 0 to 1, where it stays when there is nothing to poke.
+    pub poke: f32,
     pub chomp: f32,
     /// Progress from 0 to 1.
     pub squeak: f32,

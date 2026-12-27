@@ -118,6 +118,46 @@ fn the_cheese_does_not_hide_the_nose() {
     }
 }
 
+fn is_nose_in_the_middle(pixmap: &Pixmap) -> bool {
+    let middle = pixmap.width() as i32 / 2;
+    (-6..=6).any(|x| {
+        (-6..=6).any(|y| {
+            let pixel = pixmap.pixel((middle + x) as u32, (middle + y) as u32);
+            let color = pixel.unwrap().demultiply();
+            color.red() > color.green().saturating_add(60)
+        })
+    })
+}
+
+#[test]
+fn a_click_draws_the_nose_back_and_thrusts_it_at_the_hot_spot() {
+    for way in [Vec2::X, Vec2::NEG_X, Vec2::Y] {
+        let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
+        for i in 0..60 {
+            pet.update(FRAME, way * i as f32 * 4.0, &[]);
+        }
+        let here = pet.tip();
+        for _ in 0..60 {
+            pet.update(FRAME, here, &[]);
+        }
+        let mut seen = String::new();
+        for i in 0..36 {
+            let press = [Event::Press(Button::Left)];
+            pet.update(FRAME, here, if i == 0 { &press } else { &[] });
+            let there = is_nose_in_the_middle(&picture(&pet, 2.0));
+            seen.push(if there { '#' } else { '.' });
+        }
+        // It is away for a moment, then it hits and stays.
+        let away = seen.trim_matches('#');
+        assert!((4..=9).contains(&away.len()), "{way}: {seen}");
+        assert!(!away.contains('#'), "{way}: {seen}");
+        assert!(
+            seen.starts_with('#') && seen.ends_with('#'),
+            "{way}: {seen}"
+        );
+    }
+}
+
 fn assert_the_nose_is_at_the_hot_spot(
     settings: Settings,
     heading: usize,
@@ -145,15 +185,10 @@ fn assert_the_nose_is_at_the_hot_spot(
     );
     // Large enough for the colour of the nose not to blend with the fur.
     let pixmap = picture(&pet, 2.0);
-    let middle = pixmap.width() as i32 / 2;
-    let pink = (-6..=6).any(|x| {
-        (-6..=6).any(|y| {
-            let pixel = pixmap.pixel((middle + x) as u32, (middle + y) as u32);
-            let color = pixel.unwrap().demultiply();
-            color.red() > color.green().saturating_add(60)
-        })
-    });
-    assert!(pink, "the nose is hidden, heading {heading}, {settings:?}");
+    assert!(
+        is_nose_in_the_middle(&pixmap),
+        "the nose is hidden, heading {heading}, {settings:?}"
+    );
     assert!(
         !close(5, 14),
         "something is in front of it, heading {heading}, {settings:?}"

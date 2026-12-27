@@ -69,8 +69,50 @@ const EAR: u8 = 2;
 const EYEBALL: u8 = 3;
 const FOOD: u8 = 4;
 
+/// How the head moves when the mouse pokes at something with its nose. All of it
+/// is zero before and after.
+#[derive(Clone, Copy)]
+struct Poke {
+    /// How far the nose is ahead of the hot spot, and how far above it.
+    ahead: f32,
+    up: f32,
+    /// How far the head is raised around the nose, in radians.
+    nod: f32,
+}
+
+/// The mouse has struck when this much of the poke is over.
+const STRIKE: f32 = 0.33;
+
+impl Poke {
+    fn at(progress: f32) -> Self {
+        const REST: Poke = poke(0.0, 0.0, 0.0);
+        /// It draws back to gather momentum ...
+        const BACK: Poke = poke(-10.0, 2.0, 0.3);
+        /// ... and thrusts its nose at the hot spot.
+        const HIT: Poke = poke(1.5, -0.5, -0.45);
+        let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+        let (from, to, t) = match progress {
+            t @ ..0.2 => (REST, BACK, smooth(t / 0.2)),
+            // It gets faster and faster until it hits.
+            t @ ..STRIKE => (BACK, HIT, ((t - 0.2) / (STRIKE - 0.2)).powi(2)),
+            t @ ..0.5 => (HIT, HIT, t),
+            t => (HIT, REST, smooth(((t - 0.5) / 0.5).min(1.0))),
+        };
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        poke(
+            mix(from.ahead, to.ahead),
+            mix(from.up, to.up),
+            mix(from.nod, to.nod),
+        )
+    }
+}
+
+const fn poke(ahead: f32, up: f32, nod: f32) -> Poke {
+    Poke { ahead, up, nod }
+}
+
 pub struct Model {
-    /// The tip of the nose.
+    /// The hot spot: the tip of the nose, except while it pokes at something.
     pub nose: Vec3,
     pub wheel: Wheel,
     build: Build,
@@ -86,6 +128,9 @@ pub struct Model {
     pitch: f32,
     /// Biting makes the head swell. It must not move the nose, though.
     swell: f32,
+    poke: Poke,
+    /// How far a poke has moved the neck.
+    lean: Vec3,
 }
 
 /// The colours of the coat as the sculpture needs them.
@@ -165,6 +210,8 @@ impl Model {
             body,
             tail,
             in_wheel: pose.wheel,
+            poke: Poke::at(1.0),
+            lean: Vec3::ZERO,
             squat: 1.0 - 0.14 * pose.curl,
             // It looks straight ahead, but when it runs away, it raises its head
             // just enough to keep the nose in sight.
@@ -172,6 +219,10 @@ impl Model {
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.startle,
         };
         model.nose = model.on_head(NOSE);
+        let neck = model.on_head(Vec3::ZERO);
+        model.poke = Poke::at(pose.poke);
+        model.pitch += model.poke.nod;
+        model.lean = model.on_head(Vec3::ZERO) - neck;
         model
     }
 
@@ -197,6 +248,13 @@ impl Model {
         at + (forward.perp() * side).extend(up)
     }
 
+    /// How far a poke moves the trunk, from 0 at the neck to 1 at the root of the
+    /// tail. The feet stay where they are.
+    fn leaning(&self, along: f32) -> Vec3 {
+        let ahead = 1.0 - 0.65 * along;
+        self.lean * Vec3::new(ahead, ahead, (1.0 - along).powi(2))
+    }
+
     /// A point given as seen from where the skull sits on the spine: ahead, to
     /// the side and up.
     fn on_head(&self, point: Vec3) -> Vec3 {
@@ -204,9 +262,12 @@ impl Model {
         let turn = Vec2::from_angle(self.pitch);
         let nod = |p: Vec3| turn.rotate(Vec2::new(p.x, p.z));
         let (point, side, nose) = (nod(point), point.y, nod(NOSE * self.head_scale));
-        let up = NECK_HEIGHT * self.build.girth + point.y;
+        // The neck carries the head, but a poke turns it around the nose.
+        let rest = Vec2::from_angle(self.pitch - self.poke.nod)
+            .rotate(Vec2::new(NOSE.x, NOSE.z) * self.head_scale);
+        let up = NECK_HEIGHT * self.build.girth + rest.y + point.y - nose.y + self.poke.up;
         let floor = self.in_wheel * self.wheel.floor(nose.x - point.x);
-        self.head.point(point.x - nose.x, side, up + floor)
+        (self.head).point(point.x - nose.x + self.poke.ahead, side, up + floor)
     }
 
     /// The same for a direction.
@@ -217,6 +278,7 @@ impl Model {
 
     pub fn draw(&self, canvas: &mut Canvas, coat: &Coat, pose: &Pose) {
         self.shadow(canvas, pose);
+        self.hit(canvas, pose);
         self.whiskers(canvas, coat, pose, false);
 
         let palette = Palette::new(coat);
@@ -272,7 +334,8 @@ impl Model {
 
     fn trunk(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose) {
         let breath = 0.025 * (pose.clock * 2.4).sin() * (1.0 + pose.curl);
-        let bounce = pose.gait.arch();
+        // The back is bent when the mouse draws back.
+        let bounce = pose.gait.arch() - 0.25 * self.poke.ahead;
         let spine = TRUNK.map(|(along, up, r)| {
             // Neither the neck nor the root of the tail moves by itself.
             let free = (along * PI).sin();
@@ -285,7 +348,7 @@ impl Model {
                 self.build.head + along * self.build.trunk,
                 0.0,
                 up + bounce * free,
-            );
+            ) + self.leaning(along);
             ball(at, r * (1.0 + breath * free), palette.fur)
         });
         sculpt.smooth_limb(&spine, palette.fur_flesh(2.0));
@@ -522,14 +585,14 @@ impl Model {
         let step = pose.gait.forefoot(side > 0.0);
         let (swing, lift) = (step.ahead, step.up);
         let chest = self.build.head;
-        let shoulder = self.at(chest + 2.6 * girth, 3.4 * apart, 5.4 * girth);
+        let shoulder = self.at(chest + 2.6 * girth, 3.4 * apart, 5.4 * girth) + self.leaning(0.1);
         // It rests ahead of the shoulder but swings below it.
         let paw = chest + (3.2 * pose.gait.going - 1.4) * girth - swing;
         let elbow = self.at(
             chest + 3.0 * girth - 0.4 * swing,
             4.8 * apart,
             3.4 * girth + 0.3 * lift,
-        );
+        ) + self.leaning(0.1) * 0.5;
         let (wrist, palm, ahead) = if pose.grooming {
             let rub = 1.1 * (pose.clock * 15.0 + side).sin();
             (
@@ -568,12 +631,12 @@ impl Model {
         let step = pose.gait.hind_foot(side > 0.0);
         let (swing, lift) = (step.ahead, step.up);
         let hips = self.build.head + 0.72 * self.build.trunk;
-        let hip = self.at(hips, 3.0 * apart, 6.6 * girth);
+        let hip = self.at(hips, 3.0 * apart, 6.6 * girth) + self.leaning(0.72);
         let knee = self.at(
             hips - 3.6 * girth - 0.5 * swing,
             5.4 * apart,
             4.6 * girth + 0.4 * lift,
-        );
+        ) + self.leaning(0.72) * 0.5;
         let heel = self.at(
             hips + 0.6 * girth - swing,
             5.8 * apart,
@@ -727,6 +790,18 @@ impl Model {
                 on: FOOD,
             });
         }
+    }
+
+    /// A ring spreads from where the nose has hit.
+    fn hit(&self, canvas: &mut Canvas, pose: &Pose) {
+        let t = (pose.poke - STRIKE) / (1.0 - STRIKE);
+        if !(0.0..1.0).contains(&t) {
+            return;
+        }
+        let r = 4.0 + 12.0 * t.sqrt();
+        let ring = disc(self.nose, Vec3::X * r, Vec3::Y * r);
+        canvas.stroke(&ring, 3.4, fade(Color::WHITE, 1.0 - t));
+        canvas.stroke(&ring, 1.6, fade(INK, 1.0 - t));
     }
 
     fn squeak(&self, canvas: &mut Canvas, pose: &Pose) {
