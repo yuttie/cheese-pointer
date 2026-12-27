@@ -2,10 +2,11 @@
 //!
 //! As with a whip, the movement starts in the body: the hips draw back to the
 //! other side, are thrown around with a hop of the hind legs, and stop. The tail
-//! follows late and strikes. The nose and the forefeet stay where they are all
-//! the time, and the hind feet only move while they are in the air.
+//! follows late and strikes. The whole body draws back a little for that, or else
+//! the tail would hit the nose. The feet only move while they are in the air, and
+//! at least two of them are always on the ground.
 
-use glam::Vec2;
+use glam::Vec3;
 use std::f32::consts::PI;
 
 /// How long all of it takes, in seconds.
@@ -14,13 +15,14 @@ pub const TIME: f32 = 0.75;
 pub const STRIKE: f32 = 0.36;
 
 /// How the body stands when the tail strikes, as in [`throw`].
-const THROWN: Vec2 = Vec2::new(0.25, 1.0);
+const THROWN: Vec3 = Vec3::new(0.25, 1.0, 6.5);
 
 /// How far the body is turned around the nose, and how far the trunk is bent
 /// against the head, both in radians and towards the side that the tail comes from.
-pub fn throw(progress: f32) -> Vec2 {
+/// The last one is how far the nose is behind its place, in pixels at size 1.0.
+pub fn throw(progress: f32) -> Vec3 {
     /// Only so far that the feet can stay on the ground.
-    const BACK: Vec2 = Vec2::new(-0.08, -0.16);
+    const BACK: Vec3 = Vec3::new(-0.08, -0.16, 0.0);
     match progress {
         t @ ..0.14 => BACK * smooth(t / 0.14),
         t @ ..STRIKE => BACK.lerp(THROWN, smooth((t - 0.14) / (STRIKE - 0.14))),
@@ -38,32 +40,47 @@ pub fn hop(progress: f32) -> f32 {
     }
 }
 
-/// Where a hind foot is.
+/// Where a foot is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Footing {
     /// It stands as if the body were thrown this far.
-    pub thrown: Vec2,
+    pub thrown: Vec3,
     /// How high it is off the ground, 1.0 being the most.
     pub lift: f32,
 }
 
+/// When a step begins and ends, where to, and how high it is.
+type Step = (f32, f32, f32, f32);
+
 /// `leading` is the foot on the side that the tail comes from.
 pub fn hind_foot(progress: f32, leading: bool) -> Footing {
-    /// When a step begins and ends, where to, and how high it is. The way back is
-    /// too far for a single one.
-    type Step = (f32, f32, f32, f32);
-    const LEADING: [Step; 3] = [
-        (0.13, 0.32, 1.0, 1.0),
-        (0.50, 0.61, 0.5, 0.5),
-        (0.72, 0.84, 0.0, 0.5),
-    ];
-    const FOLLOWING: [Step; 3] = [
-        (0.15, 0.34, 1.0, 1.0),
-        (0.56, 0.67, 0.5, 0.5),
-        (0.78, 0.91, 0.0, 0.5),
-    ];
+    // The way back is too far for a single step.
+    let steps = if leading {
+        [
+            (0.13, 0.32, 1.0, 1.0),
+            (0.50, 0.61, 0.5, 0.5),
+            (0.72, 0.84, 0.0, 0.5),
+        ]
+    } else {
+        [
+            (0.15, 0.34, 1.0, 1.0),
+            (0.56, 0.67, 0.5, 0.5),
+            (0.78, 0.91, 0.0, 0.5),
+        ]
+    };
+    walk(progress, &steps)
+}
+
+/// The leading forefoot stays in its place as the pivot. The other one steps back
+/// for the head before the hind legs leap, and returns when they are back.
+pub fn forefoot(progress: f32, leading: bool) -> Footing {
+    let steps = [(0.03, 0.13, 1.0, 0.4), (0.86, 0.98, 0.0, 0.4)];
+    walk(progress, if leading { &[] } else { &steps })
+}
+
+fn walk(progress: f32, steps: &[Step]) -> Footing {
     let mut at = 0.0;
-    for (begin, end, to, height) in if leading { LEADING } else { FOLLOWING } {
+    for &(begin, end, to, height) in steps {
         if progress < begin {
             break;
         }

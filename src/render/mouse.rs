@@ -11,8 +11,8 @@ use super::canvas::{Canvas, disc, finish};
 use super::sculpt::{Ball, Corner, Flesh, Rgb, Sculpt, Tint, mix};
 use super::wheel::Wheel;
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
-use crate::camera::{TO_VIEWER, project};
-use crate::pet::lash::{STRIKE, hop};
+use crate::camera::{TO_VIEWER, project, seen_at};
+use crate::pet::lash::{Footing, STRIKE, hop};
 use crate::pet::{Build, Pet, Pose, TAIL_JOINTS};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
@@ -95,7 +95,6 @@ impl Poke {
         const BACK: Poke = poke(-10.0, 2.0, 0.3);
         /// ... and thrusts its nose at the hot spot.
         const HIT: Poke = poke(1.5, -0.5, -0.45);
-        let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
         let (from, to, t) = match progress {
             t @ ..0.2 => (REST, BACK, smooth(t / 0.2)),
             // It gets faster and faster until it hits.
@@ -103,13 +102,32 @@ impl Poke {
             t @ ..0.5 => (HIT, HIT, t),
             t => (HIT, REST, smooth(((t - 0.5) / 0.5).min(1.0))),
         };
+        from.lerp(to, t)
+    }
+
+    /// How it raises its head out of the way when its own tail strikes the hot spot.
+    /// In the wheel it is only the head that can draw back.
+    fn dodge(progress: f32, in_wheel: bool) -> Self {
+        let away = smooth((progress - 0.14) / 0.16) * (1.0 - smooth((progress - 0.5) / 0.35));
+        // The neck stays where it is.
+        let up = poke(if in_wheel { -8.0 } else { 0.0 }, 3.0, 0.25);
+        poke(0.0, 0.0, 0.0).lerp(up, away)
+    }
+
+    fn lerp(self, to: Self, t: f32) -> Self {
         let mix = |a: f32, b: f32| a + (b - a) * t;
         poke(
-            mix(from.ahead, to.ahead),
-            mix(from.up, to.up),
-            mix(from.nod, to.nod),
+            mix(self.ahead, to.ahead),
+            mix(self.up, to.up),
+            mix(self.nod, to.nod),
         )
     }
+}
+
+/// From 0 to 1, where it stays, and without a jerk at either end.
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 const fn poke(ahead: f32, up: f32, nod: f32) -> Poke {
@@ -145,7 +163,6 @@ pub(super) fn lash(
     let mut tail = rest;
     for i in 1..TAIL_JOINTS {
         let along = (i as f32 - 0.5) / LINKS;
-        let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
         let up = ((progress - START - LAG * along) / (STRIKE - START - LAG)).clamp(0.0, 1.0);
         let down = ((progress + LAG * along - BACK) / (1.0 - BACK)).clamp(0.0, 1.0);
         // It gets faster and faster until it strikes.
@@ -226,8 +243,8 @@ pub struct Model {
     /// How far the hips are raised to throw the tail.
     hop: f32,
     /// The spines that the feet belong to, which is not the real one when the body
-    /// moves above them, and how far the hind feet are off the ground for that.
-    forefeet: Spine,
+    /// moves above them, and how far the feet are off the ground for that.
+    forefeet: [(Spine, f32); 2],
     hind_feet: [(Spine, f32); 2],
 }
 
@@ -281,12 +298,12 @@ impl Model {
     pub fn new(pet: &Pet, pose: &Pose) -> Self {
         let size = pet.settings().size;
         let place = |p: Vec2| (p - pet.nose) / size;
-        let spine = |thrown: Vec2| {
-            let [neck, rump] = pet.spine(thrown);
-            let forward = (pet.nose - neck).normalize_or(Vec2::NEG_Y);
+        let spine = |thrown: Vec3| {
+            let [nose, neck, rump] = pet.spine(thrown);
+            let forward = (nose - neck).normalize_or(Vec2::NEG_Y);
             Spine {
                 head: Facing {
-                    at: Vec2::ZERO,
+                    at: place(nose),
                     forward,
                 },
                 body: Facing {
@@ -298,8 +315,7 @@ impl Model {
         let Spine { head, body } = spine(pose.thrown);
         // Neither has it a firm stand in the wheel nor does it need one.
         let hop_height = 5.0 * pose.lash_side.abs() * (1.0 - pose.wheel);
-        let hind_feet = (pose.hind_feet)
-            .map(|footing| (spine(footing.thrown), 0.7 * hop_height * footing.lift));
+        let foot = |foot: Footing| (spine(foot.thrown), 0.7 * hop_height * foot.lift);
         let wheel = Wheel::new(head, pet.build(), pose.wheel_angle, pose.wheel);
         let tail = std::array::from_fn(|i| {
             let height = 0.9 + 2.5 * (1.0 - i as f32 / 4.0).max(0.0).powi(2);
@@ -321,28 +337,38 @@ impl Model {
             poke: Poke::at(1.0),
             lean: Vec3::ZERO,
             hop: hop_height * hop(pose.lash),
-            forefeet: spine(pose.forefeet),
-            hind_feet,
+            forefeet: pose.forefeet.map(foot),
+            hind_feet: pose.hind_feet.map(foot),
             squat: 1.0 - 0.14 * pose.curl,
             // It looks straight ahead, but when it runs away, it raises its head
             // just enough to keep the nose in sight.
             pitch: (0.14 + 0.25 * (-head.forward.y).max(0.0)) * (1.0 - pose.curl),
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.startle,
         };
-        model.nose = model.on_head(NOSE);
+        // Throwing the tail moves the head away from there.
+        model.nose = model.on_head(NOSE) - head.at.extend(0.0);
         for (i, joint) in model.tail.iter_mut().enumerate() {
             joint.z += model.hop * (1.0 - i as f32 / 4.0).max(0.0);
         }
         // Over the back, the arc has to be high enough not to touch it.
-        let (out, arc) = if pose.lash_side == 0.0 {
-            (Vec3::Z, 3.2)
+        let (target, out, arc) = if pose.lash_side == 0.0 {
+            (model.nose, Vec3::Z, 3.2)
         } else {
             let side = body.forward.perp() * pose.lash_side;
-            (side.extend(0.3), 2.6)
+            // It strikes the ground, right where the user sees the hot spot.
+            (seen_at(model.nose, 0.9), side.extend(0.3), 2.6)
         };
-        model.tail = lash(model.tail, model.nose, out, arc, pose.lash);
+        model.tail = lash(model.tail, target, out, arc, pose.lash);
         let neck = model.on_head(Vec3::ZERO);
-        model.poke = Poke::at(pose.poke);
+        let (poked, dodged) = (
+            Poke::at(pose.poke),
+            Poke::dodge(pose.lash, pose.lash_side == 0.0),
+        );
+        model.poke = poke(
+            poked.ahead + dodged.ahead,
+            poked.up + dodged.up,
+            poked.nod + dodged.nod,
+        );
         model.pitch += model.poke.nod;
         model.lean = model.on_head(Vec3::ZERO) - neck;
         model
@@ -382,6 +408,29 @@ impl Model {
         let up = NECK_HEIGHT * self.build.girth + rest.y + point.y - nose.y + self.poke.up;
         let floor = self.in_wheel * self.wheel.floor(nose.x - point.x);
         (self.spine.head).point(point.x - nose.x + self.poke.ahead, side, up + floor)
+    }
+
+    /// How far the tail is from the head, or less than 0 if it is inside.
+    #[cfg(test)]
+    pub fn tail_to_head(&self) -> f32 {
+        let mirrored = |side: f32| JAW.map(|(at, r)| (at * Vec3::new(1.0, side, 1.0), r));
+        let lines = [&SKULL[..], &mirrored(1.0), &mirrored(-1.0)];
+        let fine = |t: f32| move |[a, b]: [Vec3; 2]| a.lerp(b, t);
+        let steps = || (0..=8).map(|i| i as f32 / 8.0);
+        let mut nearest = f32::MAX;
+        for pair in lines.iter().flat_map(|line| line.windows(2)) {
+            for t in steps() {
+                let at = self.on_head(fine(t)([pair[0].0, pair[1].0]));
+                let r = (pair[0].1 + (pair[1].1 - pair[0].1) * t) * self.head_scale;
+                for joints in self.tail.windows(2) {
+                    for u in steps() {
+                        let joint = fine(u)([joints[0], joints[1]]);
+                        nearest = nearest.min(joint.distance(at) - r);
+                    }
+                }
+            }
+        }
+        nearest
     }
 
     /// The same for a direction.
@@ -697,7 +746,8 @@ impl Model {
             4.8 * apart,
             3.4 * girth + 0.3 * lift,
         ) + self.leaning(0.1) * 0.5;
-        let stand = |behind, side, up| self.on(&self.forefeet, behind, side, up);
+        let (spine, off_ground) = &self.forefeet[usize::from(side > 0.0)];
+        let stand = |behind, side, up| self.on(spine, behind, side, up + off_ground);
         let (wrist, palm, ahead) = if pose.grooming {
             let rub = 1.1 * (pose.clock * 15.0 + side).sin();
             (
@@ -709,7 +759,7 @@ impl Model {
             (
                 stand(paw + 1.6 * girth, 4.7 * apart, 1.9 * girth + lift),
                 stand(paw, 4.8 * apart, 1.2 * girth + lift),
-                self.forefeet.head.direction(1.0, side * 0.12).extend(0.0),
+                spine.head.direction(1.0, side * 0.12).extend(0.0),
             )
         };
         let arm = [

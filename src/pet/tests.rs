@@ -204,7 +204,7 @@ fn lash_tail(presses: &[usize], mut check: impl FnMut(&Pet, usize)) {
         pet.update(FRAME, here - Vec2::X * i as f32 * 5.0, &[]);
     }
     run(&mut pet, 0.3, here);
-    let before = pet.spine(Vec2::ZERO);
+    let before = pet.spine(Vec3::ZERO);
     for frame in 0..presses[presses.len() - 1] + 100 {
         let press = [Event::Press(Button::Middle)];
         let events = presses.contains(&frame).then_some(&press[..]);
@@ -226,7 +226,7 @@ fn it_throws_its_hips_around_to_lash_its_tail() {
         let mut last = None;
         let mut strikes = 0;
         lash_tail(presses, |pet, frame| {
-            let [neck, rump] = pet.spine(pet.thrown());
+            let [_, neck, rump] = pet.spine(pet.thrown());
             let step = rump.distance(last.unwrap_or(rump));
             assert!(step < 13.0, "it jumps by {step} in frame {frame}");
             last = Some(rump);
@@ -239,23 +239,27 @@ fn it_throws_its_hips_around_to_lash_its_tail() {
 
 #[test]
 fn its_feet_do_not_slide_when_it_lashes_its_tail() {
-    let mut last = [None; 2];
-    let mut steps = [0; 2];
+    let mut last = [None; 4];
+    let mut steps = [0; 4];
     lash_tail(&[0, STRIKE_FRAME + 3], |pet, frame| {
-        let [_, rump] = pet.spine(pet.thrown());
-        let (forefeet, hind_feet) = pet.stance();
-        assert_eq!(forefeet, Vec2::ZERO);
-        for (i, foot) in hind_feet.into_iter().enumerate() {
-            let [_, stand] = pet.spine(foot.thrown);
+        let body = pet.spine(pet.thrown());
+        let feet = pet.stance().concat();
+        for (i, foot) in feet.iter().enumerate() {
+            let stand = pet.spine(foot.thrown);
             let (stood, lift) = last[i].unwrap_or((stand, 0.0));
             if foot.lift == 0.0 && lift == 0.0 {
-                assert!(stand.distance(stood) < 0.01, "it slides in frame {frame}");
+                assert_eq!(stand, stood, "foot {i} slides in frame {frame}");
             }
             steps[i] += usize::from(foot.lift > 0.0 && lift == 0.0);
             last[i] = Some((stand, foot.lift));
-            let away = stand.distance(rump);
+            // The forefeet are at the neck and the hind feet at the rump.
+            let joint = if i < 2 { 1 } else { 2 };
+            let away = stand[joint].distance(body[joint]);
             assert!(away < 16.0, "{away} is out of reach in frame {frame}");
         }
+        let standing = feet.iter().filter(|foot| foot.lift == 0.0).count();
+        assert!(standing >= 2, "{standing} feet stand in frame {frame}");
     });
-    assert_eq!(steps, [6, 6]);
+    // The tail comes from the right.
+    assert_eq!(steps, [4, 0, 6, 6]);
 }

@@ -18,7 +18,7 @@ pub use particles::{Kind as ParticleKind, Particle};
 use crate::camera;
 pub(crate) use build::Build;
 use gait::Gait;
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use particles::Rng;
 use std::f32::consts::TAU;
 use std::time::Duration;
@@ -394,24 +394,24 @@ impl Pet {
     }
 
     /// How far the body is [thrown](lash::throw) now.
-    fn thrown(&self) -> Vec2 {
+    fn thrown(&self) -> Vec3 {
         lash::throw(self.lash_progress()) * (1.0 - 0.6 * self.hurry())
     }
 
-    /// How far the body is thrown for the places where the forefeet and the hind
-    /// feet stand, those on the left first.
-    fn stance(&self) -> (Vec2, [lash::Footing; 2]) {
-        // It braces itself against the ground, but not when it is running.
-        let (thrown, hurry) = (self.thrown(), self.hurry());
-        let hind = [-1.0, 1.0].map(|side| {
-            let foot = lash::hind_foot(self.lash_progress(), side == self.lash_side);
-            lash::Footing {
-                thrown: foot.thrown.lerp(thrown, hurry),
-                ..foot
-            }
-        });
-        // They reach less far, so they have to follow sooner.
-        (thrown * (2.0 * hurry).min(1.0), hind)
+    /// Where the forefeet and the hind feet are, those on the left first.
+    fn stance(&self) -> [[lash::Footing; 2]; 2] {
+        // It braces itself against the ground, but not when it is running. The
+        // forefeet reach less far, so they have to follow the body sooner.
+        let follow = |foot: lash::Footing, share: f32| lash::Footing {
+            thrown: foot.thrown.lerp(self.thrown(), share.min(1.0)),
+            ..foot
+        };
+        let (progress, hurry) = (self.lash_progress(), self.hurry());
+        let leading = [-1.0, 1.0].map(|side| side == self.lash_side);
+        [
+            leading.map(|leading| follow(lash::forefoot(progress, leading), 2.0 * hurry)),
+            leading.map(|leading| follow(lash::hind_foot(progress, leading), hurry)),
+        ]
     }
 
     /// From 0 to 1, where it is running rather than walking.
@@ -419,16 +419,24 @@ impl Pet {
         ((self.speed / self.settings.size - 60.0) / 190.0).clamp(0.0, 1.0)
     }
 
-    /// Where the neck and the rump are when the body is [thrown](lash::throw).
-    pub(crate) fn spine(&self, thrown: Vec2) -> [Vec2; 2] {
+    /// Where the nose, the neck and the rump are when the body is
+    /// [thrown](lash::throw).
+    pub(crate) fn spine(&self, thrown: Vec3) -> [Vec2; 3] {
+        let back = thrown.z * self.settings.size * self.lash_side.abs() * (1.0 - self.wheel);
         let thrown = thrown * self.lash_side * (1.0 - self.wheel);
         let bend = self.bend();
         let limit = MAX_BEND.max(bend.abs());
         let more = (bend + thrown.y).clamp(-limit, limit) - bend;
         // The other way round, as the body is behind the nose.
         let turn = |angle: f32, v: Vec2| Vec2::from_angle(-angle).rotate(v);
-        let neck = self.nose + turn(thrown.x, self.neck - self.nose);
-        [neck, neck + turn(thrown.x + more, self.rump - self.neck)]
+        let head = turn(thrown.x, self.neck - self.nose);
+        let nose = self.nose + head.normalize_or_zero() * back;
+        let neck = nose + head;
+        [
+            nose,
+            neck,
+            neck + turn(thrown.x + more, self.rump - self.neck),
+        ]
     }
 
     fn update_spine(&mut self, dt: f32) {
@@ -456,7 +464,7 @@ impl Pet {
 
     fn update_tail(&mut self, dt: f32) {
         let s = self.settings.size;
-        let [neck, rump] = self.spine(self.thrown());
+        let [_, neck, rump] = self.spine(self.thrown());
         let back = (rump - neck).normalize_or(Vec2::Y);
         let side = back.perp();
         let resting = (1.0 - self.gait.going) * (1.0 - self.curl);
@@ -576,7 +584,7 @@ impl Pet {
     /// Everything the renderer needs that is not a position.
     pub(crate) fn pose(&self) -> Pose {
         let asleep = self.mood() == Mood::Asleep;
-        let (forefeet, hind_feet) = self.stance();
+        let [forefeet, hind_feet] = self.stance();
         Pose {
             clock: self.clock,
             gait: self.gait,
@@ -612,8 +620,8 @@ pub(crate) struct Pose {
     pub lash: f32,
     pub lash_side: f32,
     /// See [`Pet::thrown`] and [`Pet::stance`].
-    pub thrown: Vec2,
-    pub forefeet: Vec2,
+    pub thrown: Vec3,
+    pub forefeet: [lash::Footing; 2],
     pub hind_feet: [lash::Footing; 2],
     pub chomp: f32,
     /// Progress from 0 to 1.

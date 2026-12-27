@@ -1,8 +1,9 @@
-use super::mouse::lash;
+use super::mouse::{Model, lash};
 use super::*;
 use crate::pet::lash::STRIKE;
 use crate::pet::{Button, Event, Settings, TAIL_JOINTS};
 use glam::Vec3;
+use std::f32::consts::TAU;
 use std::time::Duration;
 use tiny_skia::Pixmap;
 
@@ -237,4 +238,47 @@ fn a_lash_hits_the_hot_spot_with_the_tip_of_the_tail() {
             assert!(halfway.dot(out) > 5.0, "{halfway}");
         }
     }
+}
+
+#[test]
+fn it_does_not_hit_its_own_head_with_its_tail() {
+    let mut worst = (f32::MAX, String::new());
+    let mut lash = |settings: Settings, heading: usize, wheel: bool| {
+        let way = Vec2::from_angle(heading as f32 / 12.0 * TAU);
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        for i in 0..90 {
+            let scroll = [Event::Scroll(1)];
+            let events = if wheel && i % 20 == 0 {
+                &scroll[..]
+            } else {
+                &[]
+            };
+            pet.update(FRAME, way * (i as f32).min(50.0) * 5.0, events);
+        }
+        for frame in 0..48 {
+            let press = [Event::Press(Button::Middle)];
+            let events = if frame == 0 { &press[..] } else { &[] };
+            pet.update(FRAME, way * 250.0, events);
+            let gap = Model::new(&pet, &pet.pose()).tail_to_head();
+            if gap < worst.0 {
+                let head = settings.head;
+                let place = if wheel {
+                    "in the wheel"
+                } else {
+                    "on the ground"
+                };
+                worst = (
+                    gap,
+                    format!("{place}, head {head}, heading {heading}, frame {frame}"),
+                );
+            }
+        }
+    };
+    for settings in builds() {
+        for heading in 0..12 {
+            lash(settings, heading, false);
+        }
+        lash(settings, 0, true);
+    }
+    assert!(worst.0 > 1.5, "{worst:?}");
 }
