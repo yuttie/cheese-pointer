@@ -3,8 +3,7 @@
 //! It is built from the inside out: a spine from the skull to the root of the
 //! tail, limbs with the joints of a real mouse, and flesh around them.
 //! The trunk is as long as that of a grown mouse, whose head is about a third of
-//! the length without the tail. The head itself is that of a baby: round, with a
-//! short blunt snout and large ears.
+//! the length without the tail.
 //! Lengths are in logical pixels at size 1.0.
 
 use super::canvas::{Canvas, disc, finish};
