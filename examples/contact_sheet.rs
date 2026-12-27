@@ -90,7 +90,11 @@ fn main() {
             |t| Vec2::Y * (400.0 * t).min(90.0),
             &[(0.8, Event::Press(Button::Right))],
         ),
-        after(1.2, still, &scroll),
+        after(
+            1.0,
+            |t| Vec2::new((-400.0 * t).max(-90.0), 0.0),
+            &[(0.7, Event::Press(Button::Middle))],
+        ),
         after(1.0, |t| Vec2::new(-2400.0 * t, 900.0 * t), &[]),
         after(18.1, |t| Vec2::X * if t > 18.0 { 4.0 } else { 0.0 }, &[]),
     ];
