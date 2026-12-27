@@ -3,7 +3,7 @@
 use super::canvas::{Canvas, disc};
 use super::{Facing, brightness, fade, from_hex, mix, rgb};
 use crate::camera::{nearness, project};
-use crate::pet::{Build, WHEEL_RADIUS};
+use crate::pet::{Build, Pose, WHEEL_RADIUS};
 use glam::Vec3;
 use std::f32::consts::TAU;
 use tiny_skia::Color;
@@ -97,7 +97,7 @@ pub struct Wheel {
 }
 
 impl Wheel {
-    pub fn new(nose: Facing, build: &Build, angle: f32, presence: f32) -> Self {
+    pub fn new(nose: Facing, build: &Build, pose: &Pose) -> Self {
         let behind_nose = (build.head + build.trunk) / 2.0 + 2.5;
         Self {
             base: Facing {
@@ -105,13 +105,9 @@ impl Wheel {
                 forward: nose.forward,
             },
             behind_nose,
-            angle,
-            presence,
-            back: if nose.forward.perp().y > 0.0 {
-                -1.0
-            } else {
-                1.0
-            },
+            angle: pose.wheel_angle,
+            presence: pose.wheel,
+            back: -pose.wheel_side,
         }
     }
 
@@ -135,6 +131,13 @@ impl Wheel {
         let grown = 0.7 + 0.3 * self.presence;
         self.base
             .point(ahead * grown, side, (GAP + WHEEL_RADIUS + up) * grown)
+    }
+
+    /// Where the stand holds the hub, or below that while there is no wheel.
+    #[cfg(test)]
+    pub fn stand(&self) -> Vec3 {
+        let below = self.base.point(0.0, 0.0, 0.0);
+        below.lerp(self.point(0.0, self.back * HALF_WIDTH, 0.0), self.presence)
     }
 
     fn rim(&self, side: f32, r: f32) -> tiny_skia::Path {

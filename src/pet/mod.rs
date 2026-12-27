@@ -75,9 +75,8 @@ const WHEEL_SPEED: f32 = 9.5;
 /// A nose faster than this, in ground pixels per second, leaves the wheel.
 const WHEEL_ESCAPE: f32 = 320.0;
 /// In the wheel the mouse runs straight down or up the screen, in radians from the
-/// side. The little that is missing keeps the stand of the wheel from jumping to the
-/// other side, and tells the mouse which way to turn round. The rim needs it too: its
-/// stroke has gaps when it is seen exactly edge-on.
+/// side. The little that is missing tells the mouse which way to turn round. The rim
+/// needs it too: its stroke has gaps when it is seen exactly edge-on.
 const WHEEL_YAW: f32 = FRAC_PI_2 - 0.01;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -374,7 +373,8 @@ impl Pet {
             },
             Event::Release(_) => {},
             Event::Scroll(way) => {
-                if self.wheel_left == 0.0 {
+                // The stand keeps its side for as long as there is a wheel.
+                if self.wheel == 0.0 {
                     // Turn to whichever side is closer.
                     let side = if self.nose.x > self.neck.x { 1.0 } else { -1.0 };
                     self.wheel_heading.x = side * WHEEL_YAW.cos();
@@ -522,6 +522,10 @@ impl Pet {
         let new = self.nose;
         for i in 1..=steps as usize {
             self.nose = old.lerp(new, i as f32 / steps);
+            // The wheel is carried along with the mouse in it, without turning.
+            let carried = (new - old) / steps * self.wheel;
+            self.neck += carried;
+            self.rump += carried;
             self.update_spine(dt / steps);
             self.update_tail(dt / steps);
         }
@@ -725,6 +729,7 @@ impl Pet {
             bite: smooth(self.bite),
             wheel: self.wheel,
             wheel_angle: self.wheel_angle,
+            wheel_side: self.wheel_heading.x.signum(),
         }
     }
 }
@@ -759,6 +764,9 @@ pub(crate) struct Pose {
     pub bite: f32,
     pub wheel: f32,
     pub wheel_angle: f32,
+    /// 1 if the stand is behind the mouse when it looks to the right, -1 if that is so
+    /// when it looks to the left.
+    pub wheel_side: f32,
 }
 
 /// The fraction of the way to a target to cover in `dt` when approaching it at

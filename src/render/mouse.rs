@@ -315,7 +315,7 @@ impl Model {
         let at_rest = spine(Vec3::ZERO).head;
         // How far it looks up the screen.
         let away = (-head.forward.y).max(0.0);
-        let wheel = Wheel::new(at_rest, pet.build(), pose.wheel_angle, pose.wheel);
+        let wheel = Wheel::new(at_rest, pet.build(), pose);
         let tail = std::array::from_fn(|i| {
             let height = 0.9 + 2.5 * (1.0 - i as f32 / 4.0).max(0.0).powi(2);
             // A tail is never quite straight, but it keeps its shape.
@@ -462,6 +462,7 @@ impl Model {
             let corner = Vec3::new(ahead, side, -7.2);
             marks.push(("cheese", self.on_cheese(corner, pose.bite)));
         }
+        marks.push(("stand", self.wheel.stand()));
         for (_, at) in &mut marks {
             *at -= self.nose;
         }
