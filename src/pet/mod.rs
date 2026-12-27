@@ -32,6 +32,8 @@ const CURLED_BEND: f32 = 1.75;
 
 /// How far each joint of the tail may turn, which keeps it from kinking.
 const TAIL_BEND: f32 = 0.42;
+/// How fast it may do so, in radians per second.
+const TAIL_BEND_SPEED: f32 = 40.0;
 
 const GROOM_PERIOD: f32 = 9.0;
 const GROOM_START: f32 = 5.0;
@@ -144,6 +146,8 @@ pub struct Pet {
     pub(crate) neck: Vec2,
     pub(crate) rump: Vec2,
     pub(crate) tail: [Vec2; TAIL_JOINTS],
+    /// How far each link of the tail is turned against the one before.
+    tail_bends: [f32; TAIL_JOINTS],
 
     speed: f32,
     gait: Gait,
@@ -208,6 +212,7 @@ impl Pet {
             neck,
             rump,
             tail,
+            tail_bends: [0.0; TAIL_JOINTS],
             speed: 0.0,
             gait: Gait::new(build.trunk),
             still_for: 0.0,
@@ -282,8 +287,7 @@ impl Pet {
         self.update_curl(dt);
         self.update_groom(dt);
         self.update_lash(dt);
-        self.update_spine(dt);
-        self.update_tail(dt);
+        self.follow_nose(old_nose, dt);
         self.update_particles(dt);
 
         for timer in [
@@ -476,6 +480,21 @@ impl Pet {
         ]
     }
 
+    /// Lets the body and the tail follow the nose, which has moved from `old`.
+    fn follow_nose(&mut self, old: Vec2, dt: f32) {
+        // In steps that are short compared to the head. Turning back, the nose would
+        // jump over the neck otherwise, and the body to the other side.
+        let step = 1.5 * self.settings.size;
+        let steps = (self.nose.distance(old) / step).ceil().clamp(1.0, 100.0);
+        let new = self.nose;
+        for i in 1..=steps as usize {
+            self.nose = old.lerp(new, i as f32 / steps);
+            self.update_spine(dt / steps);
+            self.update_tail(dt / steps);
+        }
+        self.nose = new;
+    }
+
     fn update_spine(&mut self, dt: f32) {
         let s = self.settings.size;
         let into_wheel = if self.wheel_left > 0.0 {
@@ -506,6 +525,7 @@ impl Pet {
         let side = back.perp();
         let resting = (1.0 - self.gait.going) * (1.0 - self.curl);
 
+        let before = self.tail;
         self.tail[0] = rump + back * 2.0 * s;
         let mut along = back;
         let mut previous = back;
@@ -515,6 +535,10 @@ impl Pet {
             // before pulls it along. Only at rest does the tip stir a little.
             let stir = (self.clock * 1.3 - i as f32 * 0.35).sin() * 0.8 * t * t * resting;
             let mut next = self.tail[i] + side * stir * s * dt;
+            // Pushed from behind, it would fold up and flip over. It gives way instead.
+            let pushed = self.tail[i - 1] - before[i - 1];
+            let link = (before[i] - before[i - 1]).normalize_or_zero();
+            next += pushed * pushed.normalize_or_zero().dot(link).max(0.0);
 
             if self.curl > 0.0 {
                 // Wrap around the sleeping body, continuing the way it bends.
@@ -523,7 +547,10 @@ impl Pet {
                 next = next.lerp(wrapped, self.curl * ease(5.0, dt));
             }
             let link = (next - self.tail[i - 1]).normalize_or(previous);
-            let turn = previous.angle_to(link).clamp(-TAIL_BEND, TAIL_BEND);
+            let (bend, most) = (self.tail_bends[i], TAIL_BEND_SPEED * dt);
+            let turn = (previous.angle_to(link).clamp(-TAIL_BEND, TAIL_BEND))
+                .clamp(bend - most, bend + most);
+            self.tail_bends[i] = turn;
             previous = Vec2::from_angle(turn).rotate(previous);
             self.tail[i] = self.tail[i - 1] + previous * self.build.tail_segment * s;
         }

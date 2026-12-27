@@ -228,6 +228,27 @@ fn assert_the_nose_is_at_the_hot_spot(
     );
 }
 
+#[test]
+fn it_turns_round_instead_of_flipping_over() {
+    for speed in [3.0, 8.0, 13.0, 18.0, 25.0, 40.0] {
+        let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
+        let mut cursor = Vec2::ZERO;
+        for i in 0..600 {
+            // To and fro, never quite along the same line.
+            let back = i / 20 % 2 == 1;
+            let way = Vec2::from_angle(if back { PI + 0.1 } else { 0.0 });
+            cursor += way * speed;
+            let rump = pet.rump;
+            pet.update(FRAME, cursor, &[]);
+            let beyond = pet.rump.distance(rump) - speed;
+            assert!(
+                beyond < 15.0,
+                "the rump jumps by {beyond} more than the cursor at {speed}, frame {i}"
+            );
+        }
+    }
+}
+
 /// The farthest that any joint of its forelegs gets within a frame, as seen from the
 /// nose at size 1.0. It is left alone, but for moving on at `speed` pixels a frame
 /// and for `events`, both `at` a time.
