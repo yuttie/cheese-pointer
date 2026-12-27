@@ -56,11 +56,11 @@ const JAW: [(Vec3, f32); 2] = [
 const EYE_AT: Vec3 = Vec3::new(8.3, 3.2, 1.2);
 const EYE_RADIUS: f32 = 1.7;
 const EAR_ROOT: Vec3 = Vec3::new(2.8, 3.8, 4.1);
-/// A real one is two thirds of the head long, but with an outline around it that
-/// looks too large.
-const EAR_LENGTH: f32 = 7.4;
+/// Found by comparing the mouse to photographs taken from the same angle, without
+/// counting the outline.
+const EAR_LENGTH: f32 = 5.2;
 /// Of its skin when laid flat.
-const EAR_HALF_WIDTH: f32 = 4.2;
+const EAR_HALF_WIDTH: f32 = 2.95;
 
 /// What melts into what.
 const FUR: u8 = 0;
