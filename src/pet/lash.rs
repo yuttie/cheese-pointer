@@ -6,6 +6,7 @@
 //! the tail would hit the nose. The feet only move while they are in the air, and
 //! at least two of them are always on the ground.
 
+use super::smooth;
 use glam::Vec3;
 use std::f32::consts::PI;
 
@@ -97,9 +98,4 @@ fn walk(progress: f32, steps: &[Step]) -> Footing {
         thrown: THROWN * at,
         lift: 0.0,
     }
-}
-
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }

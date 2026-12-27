@@ -711,8 +711,7 @@ impl Pet {
             squeaking: self.squeak > 0.0,
             startle,
             jolt: startle * ((1.0 - startle) / 0.12).min(1.0),
-            // It starts and stops gently.
-            groom: self.groom * self.groom * (3.0 - 2.0 * self.groom),
+            groom: smooth(self.groom),
             eyes_shut: asleep || (self.clock % 3.7) < 0.12,
             ears_back: (self.speed / 1800.0).min(1.0),
             carrying: self.carrying,
@@ -757,6 +756,12 @@ pub(crate) struct Pose {
 /// `rate` per second; the result does not depend on the frame rate.
 fn ease(rate: f32, dt: f32) -> f32 {
     1.0 - (-rate * dt).exp()
+}
+
+/// From 0 to 1, where it stays, and without a jerk at either end.
+pub(crate) fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Up and down again while a timer of `length` runs out.

@@ -13,7 +13,7 @@ use super::wheel::Wheel;
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project, seen_at};
 use crate::pet::lash::{Footing, STRIKE, hop};
-use crate::pet::{Build, POKED, Pet, Pose, TAIL_JOINTS};
+use crate::pet::{Build, POKED, Pet, Pose, TAIL_JOINTS, smooth};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{Color, PathBuilder};
@@ -121,12 +121,6 @@ impl Poke {
             mix(self.nod, to.nod),
         )
     }
-}
-
-/// From 0 to 1, where it stays, and without a jerk at either end.
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 const fn poke(ahead: f32, up: f32, nod: f32) -> Poke {
