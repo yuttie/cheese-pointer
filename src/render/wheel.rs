@@ -8,10 +8,7 @@ use glam::Vec3;
 use std::f32::consts::TAU;
 use tiny_skia::Color;
 
-const HALF_WIDTH: f32 = 11.0;
-/// How far a mouse that runs straight towards the viewer is from the middle, on the
-/// open side. Otherwise the rim would hide its face.
-const ASIDE: f32 = 5.5;
+pub(super) const HALF_WIDTH: f32 = 11.0;
 /// Between the wheel and the ground.
 const GAP: f32 = 2.5;
 const RUNGS: usize = 14;
@@ -28,8 +25,6 @@ pub struct Wheel {
     base: Facing,
     /// How far that is behind the tip of the nose.
     behind_nose: f32,
-    /// How far that is to the side of the mouse.
-    aside: f32,
     angle: f32,
     /// From 0 to 1 while it appears.
     presence: f32,
@@ -40,23 +35,19 @@ pub struct Wheel {
 impl Wheel {
     pub fn new(nose: Facing, build: &Build, angle: f32, presence: f32) -> Self {
         let behind_nose = (build.head + build.trunk) / 2.0 + 2.5;
-        let back = if nose.forward.perp().y > 0.0 {
-            -1.0
-        } else {
-            1.0
-        };
-        let hub = nose.at - nose.forward * behind_nose;
-        let aside = back * ASIDE * nose.forward.y.max(0.0);
         Self {
             base: Facing {
-                at: hub + nose.direction(0.0, aside),
+                at: nose.at - nose.forward * behind_nose,
                 forward: nose.forward,
             },
             behind_nose,
-            aside,
             angle,
             presence,
-            back,
+            back: if nose.forward.perp().y > 0.0 {
+                -1.0
+            } else {
+                1.0
+            },
         }
     }
 
@@ -71,8 +62,7 @@ impl Wheel {
         let i = i as f32;
         let r = WHEEL_RADIUS - 5.0 - 0.5 * (clock * 6.0 - i * 0.4).sin() * (i / 10.0);
         let (sin, cos) = (0.72 + i * 0.12).sin_cos();
-        self.base
-            .point(-r * sin, -self.aside, GAP + WHEEL_RADIUS - r * cos)
+        self.base.point(-r * sin, 0.0, GAP + WHEEL_RADIUS - r * cos)
     }
 
     /// A point given relative to the hub, in the wheel's plane. The wheel grows

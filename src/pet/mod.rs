@@ -20,7 +20,7 @@ pub(crate) use build::Build;
 use gait::Gait;
 use glam::{Vec2, Vec3};
 use particles::Rng;
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::time::Duration;
 
 pub const TAIL_JOINTS: usize = 11;
@@ -57,10 +57,11 @@ const WHEEL_STAY: f32 = 0.9;
 const WHEEL_SPEED: f32 = 9.5;
 /// A nose faster than this, in ground pixels per second, leaves the wheel.
 const WHEEL_ESCAPE: f32 = 320.0;
-/// In the wheel the mouse runs down or up the screen, but this far turned from
-/// the side, in radians. Seen from the front or from behind, a wheel is only a strip,
-/// and its rim would hide the face.
-const WHEEL_YAW: f32 = 0.95;
+/// In the wheel the mouse runs straight down or up the screen, in radians from the
+/// side. The little that is missing keeps the stand of the wheel from jumping to the
+/// other side, and tells the mouse which way to turn round. The rim needs it too: its
+/// stroke has gaps when it is seen exactly edge-on.
+const WHEEL_YAW: f32 = FRAC_PI_2 - 0.01;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {

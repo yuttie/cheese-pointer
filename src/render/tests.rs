@@ -1,4 +1,5 @@
 use super::mouse::{Model, lash};
+use super::wheel::HALF_WIDTH;
 use super::*;
 use crate::camera::project;
 use crate::pet::lash::STRIKE;
@@ -306,5 +307,31 @@ fn the_floor_of_the_wheel_moves_with_the_page() {
         let mean = moved.iter().sum::<f32>() / moved.len() as f32;
         // Scrolling down moves the page up, which is negative.
         assert!(mean * (way as f32) < -1.0, "{way}: {mean}");
+    }
+}
+
+#[test]
+fn the_rim_of_the_wheel_has_no_gaps() {
+    const SCALE: f32 = 2.0;
+    for way in [1, -1] {
+        // Far from the corner of the screen, where numbers are less exact.
+        let here = Vec2::new(3800.0, 2100.0);
+        let mut pet = Pet::new(Settings::default(), here);
+        for i in 0..70 {
+            let scroll = [Event::Scroll(way)];
+            let events = if i % 15 == 0 { &scroll[..] } else { &[] };
+            pet.update(FRAME, here, events);
+        }
+        let model = Model::new(&pet, &pet.pose());
+        let pixmap = picture(&pet, SCALE);
+        let middle = Vec2::splat(pet.reach().ceil());
+        for side in [-HALF_WIDTH, HALF_WIDTH] {
+            for i in 0..200 {
+                let point = model.wheel.on_rim(i as f32 / 200.0 * TAU, side);
+                let at = (project(point) - project(model.nose) + middle) * SCALE;
+                let alpha = alpha(&pixmap, at.x as u32, at.y as u32);
+                assert!(alpha > 200, "{way}, {side}: {alpha} at {at}");
+            }
+        }
     }
 }
