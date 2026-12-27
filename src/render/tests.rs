@@ -1,0 +1,98 @@
+use super::*;
+use crate::pet::{Button, Event, Settings};
+use std::time::Duration;
+use tiny_skia::Pixmap;
+
+const FRAME: Duration = Duration::from_micros(16_667);
+
+#[test]
+fn coats_are_parsed_by_name_and_by_hex() {
+    assert_eq!("gray".parse(), Ok(Coat::default()));
+    assert_eq!("#ff8000".parse(), Ok(Coat::from_fur(255, 128, 0)));
+    for bad in ["", "plaid", "#fff", "#gggggg", "ff8000", "#+12345"] {
+        assert!(bad.parse::<Coat>().is_err(), "{bad} was accepted");
+    }
+}
+
+/// Draws the pet with just enough room around it, the nose in the middle.
+fn picture(pet: &Pet) -> Pixmap {
+    let reach = pet.reach_now().ceil();
+    let origin = pet.tip() - Vec2::splat(reach);
+    let mut pixmap = Pixmap::new(2 * reach as u32, 2 * reach as u32).unwrap();
+    draw(pet, &Coat::default(), &mut pixmap.as_mut(), origin, 1.0);
+    pixmap
+}
+
+fn alpha(pixmap: &Pixmap, x: u32, y: u32) -> u8 {
+    pixmap.pixel(x, y).unwrap().alpha()
+}
+
+fn assert_nothing_is_cut_off(pixmap: &Pixmap, what: &str) {
+    let end = pixmap.width() - 1;
+    for i in 0..=end {
+        for (x, y) in [(i, 0), (i, end), (0, i), (end, i)] {
+            assert_eq!(alpha(pixmap, x, y), 0, "{what} is cut off at {x},{y}");
+        }
+    }
+}
+
+#[test]
+fn nothing_is_ever_cut_off() {
+    std::thread::scope(|threads| {
+        for heading in 0..16 {
+            let way = Vec2::from_angle(heading as f32 * std::f32::consts::TAU / 16.0);
+            threads.spawn(move || live_through_everything(way));
+        }
+    });
+}
+
+fn live_through_everything(way: Vec2) {
+    let settings = Settings {
+        size: 1.5,
+        sleep_after: Duration::from_secs(3),
+        ..Settings::default()
+    };
+    let mut pet = Pet::new(settings, Vec2::ZERO);
+    let mut nose = Vec2::ZERO;
+    let mut check = |what: &str, frames: usize, speed: f32, events: &[Event]| {
+        for frame in 0..frames {
+            nose += way * speed;
+            pet.update(FRAME, nose, if frame == 0 { events } else { &[] });
+            if frame % 5 == 0 {
+                assert_nothing_is_cut_off(&picture(&pet), what);
+            }
+        }
+    };
+    check("running", 40, 9.0, &[]);
+    check("biting", 20, 0.0, &[Event::Press(Button::Left)]);
+    check("carrying", 20, 3.0, &[]);
+    check("dropping", 20, 0.0, &[Event::Release(Button::Left)]);
+    check("the wheel", 90, 0.0, &[Event::Scroll(1)]);
+    check("sleeping", 400, 0.0, &[]);
+    check("waking", 30, 1.0, &[]);
+}
+
+#[test]
+fn the_hot_spot_is_at_the_nose_whichever_way_it_faces() {
+    for heading in 0..32 {
+        let way = Vec2::from_angle(heading as f32 * std::f32::consts::TAU / 32.0);
+        let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
+        for i in 0..60 {
+            pet.update(FRAME, way * i as f32 * 4.0, &[]);
+        }
+        let pixmap = picture(&pet);
+        let middle = pixmap.width() as i32 / 2;
+        let close = |from: i32, to: i32| {
+            (from..=to).any(|d| {
+                let p = way * d as f32;
+                let (x, y) = (middle + p.x.round() as i32, middle + p.y.round() as i32);
+                alpha(&pixmap, x as u32, y as u32) == 255
+            })
+        };
+        assert!(close(-3, 1), "no nose at the hot spot, heading {heading}");
+        assert!(
+            !close(5, 14),
+            "something is in front of it, heading {heading}"
+        );
+    }
+}

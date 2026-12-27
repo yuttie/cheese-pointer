@@ -1,0 +1,25 @@
+[package]
+name = "cheese-pointer"
+version = "0.1.0"
+edition = "2024"
+description = "Turns your mouse pointer into an actual mouse"
+publish = false
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+glam = "0.30"
+serde = { version = "1.0", features = ["derive"] }
+tiny-skia = "0.12"
+toml = "1.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+calloop = { version = "0.14", features = ["signals"] }
+calloop-wayland-source = "0.4"
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
+# Tests rasterise thousands of pictures; unoptimised, that is slow.
+[profile.dev.package."*"]
+opt-level = 3
