@@ -509,6 +509,9 @@ impl Model {
     fn shadow(&self, canvas: &mut Canvas, sculpt: &Sculpt, pose: &Pose) {
         // In the wheel there is no ground right below; the wheel has its own.
         let alpha = 1.0 - pose.wheel;
+        if alpha < 0.004 {
+            return;
+        }
         // Jumping would move the nose off the cursor, so the ground drops.
         let ground = -9.0 * (pose.startle * PI).sin().max(0.0);
         // Ears are drawn closer to the viewer than they are, which would show.
