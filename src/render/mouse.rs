@@ -313,6 +313,8 @@ impl Model {
         let hop_height = 5.0 * pose.lash_side.abs() * (1.0 - pose.wheel);
         let foot = |foot: Footing| (spine(foot.thrown), 0.7 * hop_height * foot.lift);
         let at_rest = spine(Vec3::ZERO).head;
+        // How far it looks up the screen.
+        let away = (-head.forward.y).max(0.0);
         let wheel = Wheel::new(at_rest, pet.build(), pose.wheel_angle, pose.wheel);
         let tail = std::array::from_fn(|i| {
             let height = 0.9 + 2.5 * (1.0 - i as f32 / 4.0).max(0.0).powi(2);
@@ -338,7 +340,7 @@ impl Model {
             squat: 1.0 - 0.14 * pose.curl,
             // It looks straight ahead, but when it runs away, it raises its head
             // just enough to keep the nose in sight.
-            pitch: (0.14 + 0.25 * (-head.forward.y).max(0.0)) * (1.0 - pose.curl),
+            pitch: 0.14 * (1.0 - pose.curl * (1.0 - away)) + 0.25 * away,
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.jolt,
         };
         // Throwing the tail moves the head away from there.
@@ -370,6 +372,10 @@ impl Model {
             poked.up + dodged.up,
             poked.nod + dodged.nod,
         );
+        // Lowering the head would hide the nose behind it then.
+        if model.poke.nod < 0.0 {
+            model.poke.nod *= 1.0 - away;
+        }
         model.pitch += model.poke.nod;
         model.lean = model.on_head(Vec3::ZERO) - neck;
         model

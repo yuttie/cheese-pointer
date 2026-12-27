@@ -152,6 +152,24 @@ fn the_cheese_does_not_hide_the_nose() {
     }
 }
 
+#[test]
+fn the_nose_stays_in_sight_when_it_sleeps() {
+    let settings = Settings {
+        sleep_after: Duration::from_secs(1),
+        ..Settings::default()
+    };
+    for heading in 0..32 {
+        let way = Vec2::from_angle(heading as f32 * std::f32::consts::TAU / 32.0);
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        for i in 0..300 {
+            pet.update(FRAME, way * i.min(40) as f32 * 4.0, &[]);
+        }
+        assert!(pet.pose().curl > 0.9);
+        let seen = is_nose_in_the_middle(&picture(&pet, 2.0));
+        assert!(seen, "the nose is hidden, heading {heading}");
+    }
+}
+
 fn is_nose_in_the_middle(pixmap: &Pixmap) -> bool {
     let middle = pixmap.width() as i32 / 2;
     (-6..=6).any(|x| {
@@ -165,7 +183,8 @@ fn is_nose_in_the_middle(pixmap: &Pixmap) -> bool {
 
 #[test]
 fn a_click_draws_the_nose_back_and_thrusts_it_at_the_hot_spot() {
-    for way in [Vec2::X, Vec2::NEG_X, Vec2::Y] {
+    let up_left = Vec2::NEG_ONE.normalize();
+    for way in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y, up_left] {
         let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
         for i in 0..60 {
             pet.update(FRAME, way * i as f32 * 4.0, &[]);
