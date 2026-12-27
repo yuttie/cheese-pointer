@@ -3,7 +3,7 @@
 use super::canvas::{Canvas, disc};
 use super::{Facing, fade, rgb};
 use crate::camera::project;
-use crate::pet::WHEEL_RADIUS;
+use crate::pet::{BODY_LENGTH, HEAD_LENGTH, WHEEL_RADIUS};
 use glam::Vec3;
 use std::f32::consts::TAU;
 use tiny_skia::Color;
@@ -12,7 +12,7 @@ const HALF_WIDTH: f32 = 11.0;
 /// Between the wheel and the ground.
 const GAP: f32 = 2.5;
 /// How far the wheel's middle is behind the tip of the nose.
-const BEHIND_NOSE: f32 = 19.0;
+const BEHIND_NOSE: f32 = (HEAD_LENGTH + BODY_LENGTH) / 2.0 + 2.5;
 const RUNGS: usize = 14;
 const SPOKES: usize = 5;
 
