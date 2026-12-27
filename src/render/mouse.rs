@@ -37,24 +37,25 @@ const TRUNK: [(f32, f32, f32); 7] = [
 /// Where the skull sits on the spine.
 const NECK_HEIGHT: f32 = 7.6;
 /// The tip of the nose as seen from there: ahead, to the side and up.
-const NOSE: Vec3 = Vec3::new(HEAD_LENGTH, 0.0, -1.7);
-/// The skull from the neck to the muzzle, with radii.
+const NOSE: Vec3 = Vec3::new(HEAD_LENGTH, 0.0, -1.1);
+/// The skull from the neck to the muzzle, with radii. It is a blunt wedge that
+/// is about as deep as it is wide, and the forehead does not bulge.
 const SKULL: [(Vec3, f32); 5] = [
-    (Vec3::new(0.0, 0.0, -0.6), 5.0),
-    (Vec3::new(3.6, 0.0, 0.6), 6.1),
-    (Vec3::new(7.6, 0.0, -0.3), 5.0),
-    (Vec3::new(10.2, 0.0, -1.3), 3.1),
-    (Vec3::new(11.9, 0.0, -1.8), 1.6),
+    (Vec3::new(0.0, 0.0, -0.2), 4.7),
+    (Vec3::new(4.1, 0.0, 0.7), 4.9),
+    (Vec3::new(7.9, 0.0, -0.3), 3.9),
+    (Vec3::new(10.7, 0.0, -1.2), 2.7),
+    (Vec3::new(12.0, 0.0, -2.0), 1.8),
 ];
 /// The jaw, from its angle to the pad that the whiskers grow from. The same on
 /// both sides, as is all that follows.
 const JAW: [(Vec3, f32); 2] = [
-    (Vec3::new(4.6, 2.9, -2.0), 3.9),
-    (Vec3::new(10.4, 1.35, -2.5), 2.0),
+    (Vec3::new(4.6, 2.0, -1.8), 3.3),
+    (Vec3::new(11.0, 1.2, -2.5), 1.75),
 ];
-const EYE_AT: Vec3 = Vec3::new(9.0, 3.8, 1.1);
+const EYE_AT: Vec3 = Vec3::new(8.3, 3.2, 1.2);
 const EYE_RADIUS: f32 = 1.7;
-const EAR_ROOT: Vec3 = Vec3::new(2.8, 4.5, 4.7);
+const EAR_ROOT: Vec3 = Vec3::new(2.8, 3.8, 4.1);
 /// Two thirds of the head, as on a real mouse.
 const EAR_LENGTH: f32 = 9.4;
 /// Of its skin when laid flat.
@@ -166,7 +167,7 @@ impl Model {
             squat: 1.0 - 0.14 * pose.curl,
             // It looks straight ahead, but when it runs away, it raises its head
             // just enough to keep the nose in sight.
-            pitch: (0.14 + 0.45 * (-head.forward.y).max(0.0)) * (1.0 - pose.curl),
+            pitch: (0.14 + 0.25 * (-head.forward.y).max(0.0)) * (1.0 - pose.curl),
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.startle,
         };
         model.nose = model.on_head(NOSE);
@@ -320,7 +321,7 @@ impl Model {
                 on: FUR,
             });
             self.eye(sculpt, palette, pose, mirror(EYE_AT, side));
-            let blush = part((Vec3::new(8.0, 4.9 * side, -1.7), 0.9), palette.flesh);
+            let blush = part((Vec3::new(8.2, 3.9 * side, -1.6), 0.9), palette.flesh);
             sculpt.tint(Tint {
                 from: blush,
                 to: blush,
@@ -333,7 +334,7 @@ impl Model {
                 (13.2, 0.0, -2.9),
                 (12.4, 0.3, -3.9),
                 (11.4, 1.7, -4.2),
-                (10.2, 2.9, -3.7),
+                (10.2, 2.6, -3.7),
             ];
             let lip = lip.map(|(x, y, z)| part((Vec3::new(x, y * side, z), 0.2), palette.outline));
             for pair in lip.windows(2) {
@@ -425,7 +426,7 @@ impl Model {
         let up = (up - open * up.dot(open)).normalize();
         let outward = up.cross(open) * side;
         let root = self.on_head(Vec3::new(
-            EAR_ROOT.x + 1.2 * away,
+            EAR_ROOT.x,
             (EAR_ROOT.y + 0.7 * away) * side,
             EAR_ROOT.z,
         ));
@@ -443,12 +444,14 @@ impl Model {
             let back = EAR_HALF_WIDTH / 2.7 + 0.9 * (t * 2.6).sin();
             outward * r * sin + open * (r * (1.0 - cos) - back) + up * EAR_LENGTH * t
         };
-        // The body is soft and makes room for an ear on the viewer's side, or on
-        // the side that it bends to. As the projection is parallel, moving the
-        // ear towards the viewer only changes what is in front of what.
+        // The body is soft and makes room for an ear on the viewer's side, on
+        // the side that it bends to, or folded back over it. As the projection
+        // is parallel, moving the ear towards the viewer only changes what is in
+        // front of what.
         let sideways = self.head.direction(0.0, side);
         let bent = (-sideways.dot(self.body.forward)).max(0.0);
-        let room = 5.0 * (2.0 * sideways.y + away).clamp(0.0, 1.0).max(2.0 * bent);
+        let over = (4.0 * self.head.forward.y - 2.6).clamp(0.0, 1.0) * fold.clamp(0.0, 1.0);
+        let room = 5.0 * (2.0 * sideways.y + away).clamp(over, 1.0).max(2.0 * bent);
         let deep = palette.flesh * Vec3::new(0.92, 0.75, 0.78);
         let corner = |t: f32, v: f32| {
             const D: f32 = 0.01;
@@ -457,7 +460,8 @@ impl Model {
             let normal = across.cross(along).normalize_or(open) * side;
             Corner {
                 at: root
-                    + (skin(t, v) + TO_VIEWER * room * (5.0 * t).clamp(0.0, 1.0)) * self.head_scale,
+                    + (skin(t, v) + TO_VIEWER * room * (10.0 * t).clamp(0.0, 1.0))
+                        * self.head_scale,
                 normal,
                 // It is darker down in the hollow.
                 front: mix(deep, palette.skin, (t * 1.9 + 0.1).clamp(0.0, 1.0)),
