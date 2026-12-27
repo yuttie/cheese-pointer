@@ -62,6 +62,10 @@ const EAR_LENGTH: f32 = 5.2;
 /// Of its skin when laid flat.
 const EAR_HALF_WIDTH: f32 = 2.95;
 
+/// How far a shadow is from what casts it for every pixel of height: to the lower
+/// right on the screen, as the light comes from the upper left.
+const SLANT: Vec2 = Vec2::new(0.4, 0.28);
+
 /// What melts into what.
 const FUR: u8 = 0;
 const SKIN: u8 = 1;
@@ -277,10 +281,6 @@ impl Model {
     }
 
     pub fn draw(&self, canvas: &mut Canvas, coat: &Coat, pose: &Pose) {
-        self.shadow(canvas, pose);
-        self.hit(canvas, pose);
-        self.whiskers(canvas, coat, pose, false);
-
         let palette = Palette::new(coat);
         let mut sculpt = Sculpt::default();
         self.trunk(&mut sculpt, &palette, pose);
@@ -294,6 +294,10 @@ impl Model {
         if pose.carrying {
             self.cheese(&mut sculpt);
         }
+
+        self.shadow(canvas, &sculpt, pose);
+        self.hit(canvas, pose);
+        self.whiskers(canvas, coat, pose, false);
         canvas.sculpt(&sculpt);
 
         self.whiskers(canvas, coat, pose, true);
@@ -305,28 +309,15 @@ impl Model {
         }
     }
 
-    fn shadow(&self, canvas: &mut Canvas, pose: &Pose) {
+    fn shadow(&self, canvas: &mut Canvas, sculpt: &Sculpt, pose: &Pose) {
         // In the wheel there is no ground right below; the wheel has its own.
         let alpha = 1.0 - pose.wheel;
         // Jumping would move the nose off the cursor, so the ground drops.
-        let drop = Vec3::Z * -9.0 * (pose.startle * PI).sin().max(0.0);
-        for (grow, strength) in [(2.5, 0.07), (0.8, 0.08), (-0.8, 0.08)] {
-            for (center, long, wide) in [
-                (
-                    self.at(self.build.head + 0.55 * self.build.trunk, 0.0, 0.0),
-                    0.62 * self.build.trunk,
-                    8.6 * self.build.girth * (1.0 + 0.8 * self.build.fat),
-                ),
-                (
-                    self.at(0.65 * self.build.head, 0.0, 0.0),
-                    0.6 * self.build.head,
-                    7.0 * self.head_scale,
-                ),
-            ] {
-                let center = center.with_z(0.0) + drop + Vec3::new(1.8, 1.2, 0.0);
-                let forward = self.body.direction(long + grow, 0.0).extend(0.0);
-                let side = self.body.direction(0.0, wide + grow).extend(0.0);
-                let shadow = disc(center, forward, side);
+        let ground = -9.0 * (pose.startle * PI).sin().max(0.0);
+        // Ears are drawn closer to the viewer than they are, which would show.
+        let casts = |id: u8| [FUR, SKIN, FOOD].contains(&id);
+        for (grow, strength) in [(1.6, 0.11), (0.7, 0.15), (-0.2, 0.19)] {
+            if let Some(shadow) = sculpt.shadow(casts, SLANT, ground, grow) {
                 canvas.fill(&shadow, fade(Color::BLACK, strength * alpha));
             }
         }

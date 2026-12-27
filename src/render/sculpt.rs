@@ -6,10 +6,10 @@
 //! flesh melt into each other. Contours are drawn wherever one part is clearly
 //! in front of another, and so vanish by themselves where parts join.
 
-use crate::camera::{height, nearness, project};
+use crate::camera::{height, nearness, project, unproject};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::ops::Range;
-use tiny_skia::{PixmapMut, PremultipliedColorU8, Transform};
+use tiny_skia::{Path, PathBuilder, PixmapMut, PremultipliedColorU8, Rect, Transform};
 
 /// Red, green and blue from 0 to 1.
 pub type Rgb = Vec3;
@@ -132,6 +132,64 @@ impl Sculpt {
 
     pub fn tint(&mut self, tint: Tint) {
         self.tints.push(tint);
+    }
+
+    /// The shadow on the ground of all flesh that `casts` one, or `None` if it is
+    /// all shrunk away. The shadow of something moves by `slant` for every pixel
+    /// that it is above the ground. `grow` makes the shadow wider, which serves to
+    /// soften its edge.
+    pub fn shadow(
+        &self,
+        casts: impl Fn(u8) -> bool,
+        slant: Vec2,
+        ground: f32,
+        grow: f32,
+    ) -> Option<Path> {
+        let fall = |at: Vec3| (at.xy() + slant * (at.z - ground)).extend(ground);
+        let mut path = PathBuilder::new();
+        // All parts have to go round the same way for the path to be their union.
+        let mut patch = |mut corners: Vec<Vec2>| {
+            if (corners[1] - corners[0]).perp_dot(corners[2] - corners[0]) < 0.0 {
+                corners.reverse();
+            }
+            path.move_to(corners[0].x, corners[0].y);
+            for corner in &corners[1..] {
+                path.line_to(corner.x, corner.y);
+            }
+            path.close();
+        };
+        let mut discs = Vec::new();
+        for (pieces, _) in self.limbs.iter().filter(|(_, flesh)| casts(flesh.id)) {
+            // Every other ball is enough for a shape without any detail.
+            let balls: Vec<_> = (pieces.iter().step_by(2).map(|piece| (piece.start, piece.r)))
+                .chain(pieces.last().map(|p| (p.start + p.along, p.r + p.growth)))
+                .map(|(at, r)| (fall(unproject(at.xy(), at.z)), r + grow))
+                .filter(|(_, r)| *r > 0.0)
+                .collect();
+            for pair in balls.windows(2) {
+                let [(from, r), (to, s)] = [pair[0], pair[1]];
+                let aside = (to - from).xy().perp().normalize_or_zero().extend(0.0);
+                if aside != Vec3::ZERO {
+                    let (r, s) = (aside * r, aside * s);
+                    patch([from + r, to + s, to - s, from - r].map(project).to_vec());
+                }
+            }
+            discs.extend(balls);
+        }
+        for (corners, _) in self.sheets.iter().filter(|(_, flesh)| casts(flesh.id)) {
+            patch(corners.map(|corner| project(fall(corner.at))).to_vec());
+        }
+        for (at, r) in discs {
+            // Seen from above at an angle.
+            let (at, tall) = (project(at), project(Vec3::Y).y * r);
+            path.push_oval(Rect::from_ltrb(
+                at.x - r,
+                at.y - tall,
+                at.x + r,
+                at.y + tall,
+            )?);
+        }
+        path.finish()
     }
 
     /// Draws everything. `view` maps the screen at size 1.0 to pixels and must

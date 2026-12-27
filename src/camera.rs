@@ -38,3 +38,9 @@ pub fn nearness(point: Vec3) -> f32 {
 pub fn height(y: f32, nearness: f32) -> f32 {
     nearness * SIN - y * COS
 }
+
+/// The point that is seen at a place on the screen and is so near to the viewer.
+pub fn unproject(screen: Vec2, nearness: f32) -> Vec3 {
+    let y = screen.y * SIN + nearness * COS;
+    Vec3::new(screen.x, y, height(screen.y, nearness))
+}

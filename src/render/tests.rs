@@ -194,3 +194,20 @@ fn assert_the_nose_is_at_the_hot_spot(
         "something is in front of it, heading {heading}, {settings:?}"
     );
 }
+
+#[test]
+fn it_casts_a_shadow_to_the_lower_right() {
+    let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
+    for i in 0..60 {
+        pet.update(FRAME, Vec2::Y * i as f32 * 4.0, &[]);
+    }
+    let pixmap = picture(&pet, 1.0);
+    let middle = pixmap.width() as i32 / 2;
+    let shade = |x: i32, y: i32| {
+        let pixel = pixmap.pixel((middle + x) as u32, (middle + y) as u32);
+        let color = pixel.unwrap();
+        (color.red() == 0 && color.green() == 0 && color.blue() == 0) as u8 * color.alpha()
+    };
+    assert!((80..200).contains(&shade(3, 6)), "{}", shade(3, 6));
+    assert_eq!(shade(-8, 6), 0);
+}
