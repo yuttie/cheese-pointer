@@ -89,6 +89,7 @@ fn live_through_everything(way: Vec2, settings: Settings) {
     check("biting", 20, 0.0, &[Event::Press(Button::Left)]);
     check("carrying", 20, 3.0, &[]);
     check("dropping", 20, 0.0, &[Event::Release(Button::Left)]);
+    check("whirling", 45, 0.0, &[Event::Press(Button::Middle)]);
     check("the wheel", 90, 0.0, &[Event::Scroll(1)]);
     check("sleeping", 400, 0.0, &[]);
     check("waking", 30, 1.0, &[]);

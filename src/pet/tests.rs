@@ -194,3 +194,43 @@ fn the_tail_trails_calmly() {
         "it moves by {travelled} while the mouse rests"
     );
 }
+
+#[test]
+fn a_middle_click_makes_it_whirl_around_its_nose_once() {
+    for speed in [0.0, 5.0, 40.0] {
+        let mut pet = pet(Role::Pointer);
+        let mut cursor = Vec2::new(500.0, 500.0);
+        for _ in 0..60 {
+            cursor.x += 5.0;
+            pet.update(FRAME, cursor, &[]);
+        }
+        let heading = |pet: &Pet| pet.nose - pet.neck;
+        let before = heading(&pet);
+        let (mut last, mut turned, mut events) = (before, 0.0, &[Event::Press(Button::Middle)][..]);
+        while pet.whirl > 0.0 || !events.is_empty() {
+            // Across the way it faces, which would turn it otherwise.
+            cursor.y += speed;
+            pet.update(FRAME, cursor, events);
+            events = &[];
+            assert_eq!(pet.tip(), cursor);
+            assert_intact(&pet);
+            turned += last.angle_to(heading(&pet));
+            last = heading(&pet);
+        }
+        assert!((turned - TAU).abs() < 0.01, "at {speed}: {turned}");
+        assert!(before.angle_to(last).abs() < 0.01);
+    }
+}
+
+#[test]
+fn a_middle_click_takes_it_out_of_the_wheel() {
+    let mut pet = pet(Role::Pointer);
+    let here = Vec2::new(500.0, 500.0);
+    pet.update(FRAME, here, &[Event::Scroll(1)]);
+    run(&mut pet, 0.4, here);
+    assert!(pet.wheel > 0.9);
+    pet.update(FRAME, here, &[Event::Press(Button::Middle)]);
+    run(&mut pet, 0.15, here);
+    assert!(pet.wheel < 0.02, "{}", pet.wheel);
+    assert!(pet.whirl > 0.0);
+}

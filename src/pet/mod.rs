@@ -49,6 +49,9 @@ const DRAG_THRESHOLD: f32 = 6.0;
 /// How long it takes to poke at something with the nose, in seconds.
 const POKE: f32 = 0.48;
 
+/// How long it takes to whirl around once, in seconds.
+const WHIRL: f32 = 0.65;
+
 /// How long the wheel stays after the last scroll event. Hyprland reports
 /// scrolling at most every 0.3 s by default, so this has to bridge that.
 const WHEEL_STAY: f32 = 0.9;
@@ -137,6 +140,7 @@ pub struct Pet {
 
     // These count down to zero.
     poke: f32,
+    whirl: f32,
     chomp: f32,
     squeak: f32,
     startle: f32,
@@ -182,6 +186,7 @@ impl Pet {
             curl: 0.0,
             curl_side: 1.0,
             poke: 0.0,
+            whirl: 0.0,
             chomp: 0.0,
             squeak: 0.0,
             startle: 0.0,
@@ -235,7 +240,8 @@ impl Pet {
         }
 
         self.update_wheel(dt);
-        self.update_gait(moved, dt);
+        let whirled = self.update_whirl(self.nose - old_nose, dt);
+        self.update_gait(moved + whirled, dt);
         self.update_curl(dt);
         self.update_spine(dt);
         self.update_tail(dt);
@@ -289,7 +295,11 @@ impl Pet {
                     self.spawn_crumbs(9);
                 }
             },
-            Event::Press(Button::Right | Button::Middle) => self.squeak = 0.45,
+            Event::Press(Button::Right) => self.squeak = 0.45,
+            Event::Press(Button::Middle) => {
+                self.whirl = WHIRL;
+                self.wheel_left = 0.0;
+            },
             Event::Release(_) => {},
             Event::Scroll(_) => {
                 if self.wheel_left == 0.0 {
@@ -299,6 +309,7 @@ impl Pet {
                     self.wheel_heading = Vec2::new(side * cos, sin);
                 }
                 self.wheel_left = WHEEL_STAY;
+                self.whirl = 0.0;
             },
         }
     }
@@ -315,7 +326,12 @@ impl Pet {
 
     fn update_wheel(&mut self, dt: f32) {
         let wanted = self.wheel_left > 0.0;
-        let rate = if wanted { 13.0 } else { 9.0 };
+        let rate = match wanted {
+            true => 13.0,
+            // It has to be gone before the mouse turns.
+            false if self.whirl > 0.0 => 35.0,
+            false => 9.0,
+        };
         self.wheel += (f32::from(wanted) - self.wheel) * ease(rate, dt);
         if !wanted && self.wheel < 0.01 {
             self.wheel = 0.0;
@@ -325,6 +341,23 @@ impl Pet {
         let target = if running { WHEEL_SPEED } else { 0.0 };
         self.wheel_speed += (target - self.wheel_speed) * ease(7.0, dt);
         self.wheel_angle = (self.wheel_angle + self.wheel_speed * dt).rem_euclid(TAU);
+    }
+
+    /// Turns the body around the nose. The tail is left to follow by itself.
+    /// Returns how far the feet have to run for it.
+    fn update_whirl(&mut self, moved: Vec2, dt: f32) -> f32 {
+        if self.whirl == 0.0 {
+            return 0.0;
+        }
+        let before = whirled(1.0 - self.whirl / WHIRL);
+        self.whirl = (self.whirl - dt).max(0.0);
+        let turn = whirled(1.0 - self.whirl / WHIRL) - before;
+        for joint in [&mut self.neck, &mut self.rump] {
+            // It keeps up with the nose, whose pull would stop it from turning.
+            let from_nose = *joint + moved - self.nose;
+            *joint = self.nose + Vec2::from_angle(turn).rotate(from_nose);
+        }
+        turn.abs() * (self.build.head + 0.5 * self.build.trunk) * self.settings.size
     }
 
     fn update_gait(&mut self, moved: f32, dt: f32) {
@@ -436,7 +469,13 @@ impl Pet {
     pub fn frame_budget(&self) -> Option<Duration> {
         let in_motion = self.speed > 2.0
             || self.gait.going > 0.02
-            || self.poke + self.chomp + self.squeak + self.startle + self.wheel + self.wheel_left
+            || self.poke
+                + self.whirl
+                + self.chomp
+                + self.squeak
+                + self.startle
+                + self.wheel
+                + self.wheel_left
                 > 0.0
             || (self.mood() != Mood::Asleep && self.curl > 0.0)
             || self.particles.iter().any(|p| p.kind != ParticleKind::Z);
@@ -542,3 +581,15 @@ fn pulse(left: f32, length: f32) -> f32 {
 
 #[cfg(test)]
 mod tests;
+
+/// How far it has turned, in radians, when this much of a whirl is over.
+fn whirled(progress: f32) -> f32 {
+    /// It takes a swing first, for this share of the time and this far.
+    const SWING: (f32, f32) = (0.18, 0.35);
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    if progress < SWING.0 {
+        -SWING.1 * smooth(progress / SWING.0)
+    } else {
+        (TAU + SWING.1) * smooth((progress - SWING.0) / (1.0 - SWING.0)) - SWING.1
+    }
+}
