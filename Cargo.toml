@@ -19,3 +19,7 @@ calloop-wayland-source = "0.4"
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
+# Tests rasterise thousands of pictures; unoptimised, that is slow.
+[profile.dev.package."*"]
+opt-level = 3
