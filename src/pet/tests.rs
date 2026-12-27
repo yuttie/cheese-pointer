@@ -134,3 +134,39 @@ fn it_only_asks_for_every_frame_while_something_moves() {
     run(&mut pet, 30.0, Vec2::new(560.0, 500.0));
     assert!(pet.frame_budget() >= Some(Duration::from_millis(100)));
 }
+
+#[test]
+fn scrolling_puts_it_into_a_wheel_for_a_while() {
+    let mut pet = pet(Role::Pointer);
+    let here = Vec2::new(500.0, 500.0);
+    pet.update(FRAME, here, &[Event::Scroll(1)]);
+    // Hyprland reports scrolling every 0.3 s at most.
+    for _ in 0..3 {
+        run(&mut pet, 0.3, here);
+        pet.update(FRAME, here, &[Event::Scroll(1)]);
+    }
+    assert!(pet.wheel() > 0.95);
+    assert!(pet.wheel_speed > WHEEL_SPEED * 0.9);
+    assert_eq!(pet.tip(), here);
+    let heading = (pet.nose - pet.neck).normalize();
+    assert!(heading.x.abs() > 0.9, "not seen from the side: {heading}");
+    assert_eq!(pet.frame_budget(), None);
+    assert_intact(&pet);
+
+    run(&mut pet, 2.0, here);
+    assert_eq!(pet.wheel(), 0.0);
+    assert!(pet.frame_budget().is_some());
+}
+
+#[test]
+fn it_leaves_the_wheel_when_the_pointer_moves_on() {
+    let mut pet = pet(Role::Pointer);
+    let here = Vec2::new(500.0, 500.0);
+    pet.update(FRAME, here, &[Event::Scroll(1)]);
+    run(&mut pet, 0.3, here);
+    assert!(pet.wheel() > 0.9);
+    for i in 0..25 {
+        pet.update(FRAME, here + Vec2::X * 10.0 * i as f32, &[]);
+    }
+    assert!(pet.wheel() < 0.1);
+}

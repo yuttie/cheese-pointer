@@ -41,7 +41,20 @@ const GROOM_LENGTH: f32 = 2.4;
 const COMPANION_STOP: f32 = 26.0;
 const COMPANION_START: f32 = 44.0;
 
+/// Of the wheel's inside, at size 1.0.
+pub(crate) const WHEEL_RADIUS: f32 = 33.0;
+
 const DRAG_THRESHOLD: f32 = 6.0;
+
+/// How long the wheel stays after the last scroll event. Hyprland reports
+/// scrolling at most every 0.3 s by default, so this has to bridge that.
+const WHEEL_STAY: f32 = 0.9;
+/// The angular speed of the wheel at full run, in radians per second.
+const WHEEL_SPEED: f32 = 9.5;
+/// A nose faster than this, in ground pixels per second, leaves the wheel.
+const WHEEL_ESCAPE: f32 = 320.0;
+/// In the wheel the mouse runs sideways, turned a little to the viewer.
+const WHEEL_YAW: f32 = 0.1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -119,8 +132,14 @@ pub struct Pet {
     chomp: f32,
     squeak: f32,
     startle: f32,
-    scurry: f32,
     next_z: f32,
+
+    /// 0 is no wheel, 1 is a mouse inside a wheel; `wheel_left` counts down.
+    wheel: f32,
+    wheel_left: f32,
+    wheel_angle: f32,
+    wheel_speed: f32,
+    wheel_heading: Vec2,
 
     held_from: Option<Vec2>,
     carrying: bool,
@@ -157,8 +176,12 @@ impl Pet {
             chomp: 0.0,
             squeak: 0.0,
             startle: 0.0,
-            scurry: 0.0,
             next_z: 0.0,
+            wheel: 0.0,
+            wheel_left: 0.0,
+            wheel_angle: 0.0,
+            wheel_speed: 0.0,
+            wheel_heading: Vec2::NEG_X,
             held_from: None,
             carrying: false,
             particles: Vec::new(),
@@ -198,6 +221,9 @@ impl Pet {
         for event in events {
             self.react(*event);
         }
+        if self.speed > WHEEL_ESCAPE || self.carrying {
+            self.wheel_left = 0.0;
+        }
         if let Some(from) = self.held_from
             && !self.carrying
             && self.nose.distance(from) > DRAG_THRESHOLD
@@ -205,9 +231,10 @@ impl Pet {
             self.carrying = true;
         }
 
+        self.update_wheel(dt);
         self.update_gait(moved, dt);
         self.update_curl(dt);
-        self.update_spine();
+        self.update_spine(dt);
         self.update_tail(dt);
         self.update_particles(dt);
 
@@ -215,7 +242,7 @@ impl Pet {
             &mut self.chomp,
             &mut self.squeak,
             &mut self.startle,
-            &mut self.scurry,
+            &mut self.wheel_left,
         ] {
             *timer = (*timer - dt).max(0.0);
         }
@@ -245,7 +272,6 @@ impl Pet {
     }
 
     fn react(&mut self, event: Event) {
-        let s = self.settings.size;
         match event {
             Event::Press(Button::Left) => {
                 self.chomp = 0.26;
@@ -263,13 +289,13 @@ impl Pet {
             Event::Press(Button::Right | Button::Middle) => self.squeak = 0.45,
             Event::Release(_) => {},
             Event::Scroll(_) => {
-                // Hyprland reports scrolling at most every 0.3 s by default; run
-                // on for a little longer so that the feet do not stutter.
-                self.scurry = 0.4;
-                let behind = (self.rump - self.neck).normalize_or(Vec2::Y);
-                let from = self.rump + behind * 3.0 * s;
-                self.particles
-                    .push(Particle::dust(from, behind, s, &mut self.rng));
+                if self.wheel_left == 0.0 {
+                    // Turn to whichever side is closer.
+                    let side = if self.nose.x > self.neck.x { 1.0 } else { -1.0 };
+                    let (sin, cos) = WHEEL_YAW.sin_cos();
+                    self.wheel_heading = Vec2::new(side * cos, sin);
+                }
+                self.wheel_left = WHEEL_STAY;
             },
         }
     }
@@ -284,15 +310,27 @@ impl Pet {
         }
     }
 
+    fn update_wheel(&mut self, dt: f32) {
+        let wanted = self.wheel_left > 0.0;
+        let rate = if wanted { 13.0 } else { 9.0 };
+        self.wheel += (f32::from(wanted) - self.wheel) * ease(rate, dt);
+        if !wanted && self.wheel < 0.01 {
+            self.wheel = 0.0;
+        }
+        // Slow down before it goes, so that it is seen to have been turning.
+        let running = self.wheel_left > 0.25;
+        let target = if running { WHEEL_SPEED } else { 0.0 };
+        self.wheel_speed += (target - self.wheel_speed) * ease(7.0, dt);
+        self.wheel_angle = (self.wheel_angle + self.wheel_speed * dt).rem_euclid(TAU);
+    }
+
     fn update_gait(&mut self, moved: f32, dt: f32) {
         let s = self.settings.size;
-        let mut travelled = moved;
-        if self.scurry > 0.0 {
-            travelled += 260.0 * s * dt;
-        }
+        let treading = self.wheel_speed * self.wheel;
+        let travelled = moved + treading * WHEEL_RADIUS * s * dt;
         // Legs that turn faster than this just alias into a flicker.
         self.gait = (self.gait + (travelled / (13.0 * s)).min(12.0 * dt) * TAU).rem_euclid(TAU);
-        let running = self.speed > 12.0 * s || self.scurry > 0.0;
+        let running = self.speed > 12.0 * s || treading > 1.0;
         self.stride += (f32::from(running) - self.stride) * ease(16.0, dt);
 
         if self.speed > 1500.0 && self.rng.next() < 24.0 * dt {
@@ -320,9 +358,16 @@ impl Pet {
         (self.neck - self.rump).angle_to(self.nose - self.neck)
     }
 
-    fn update_spine(&mut self) {
+    fn update_spine(&mut self, dt: f32) {
         let s = self.settings.size;
-        let head = (self.nose - self.neck).normalize_or(Vec2::NEG_Y);
+        let into_wheel = if self.wheel_left > 0.0 {
+            ease(15.0, dt)
+        } else {
+            0.0
+        };
+        let mut head = (self.nose - self.neck).normalize_or(Vec2::NEG_Y);
+        let turn = head.angle_to(self.wheel_heading) * into_wheel;
+        head = Vec2::from_angle(turn).rotate(head);
         self.neck = self.nose - head * HEAD_LENGTH * s;
         let body = (self.neck - self.rump).normalize_or(head);
 
@@ -331,6 +376,7 @@ impl Pet {
         if self.curl > 0.0 && self.mood() == Mood::Asleep {
             bend += (self.curl_side * CURLED_BEND - bend) * self.curl * 0.12;
         }
+        bend *= 1.0 - into_wheel;
         let body = Vec2::from_angle(-bend).rotate(head);
         self.rump = self.neck - body * BODY_LENGTH * s;
     }
@@ -400,7 +446,7 @@ impl Pet {
     pub fn frame_budget(&self) -> Option<Duration> {
         let in_motion = self.speed > 2.0
             || self.stride > 0.02
-            || self.chomp + self.squeak + self.startle + self.scurry > 0.0
+            || self.chomp + self.squeak + self.startle + self.wheel + self.wheel_left > 0.0
             || (self.mood() != Mood::Asleep && self.curl > 0.0)
             || self.particles.iter().any(|p| p.kind != ParticleKind::Z);
         match self.mood() {
@@ -420,6 +466,11 @@ impl Pet {
     /// The tip of the nose on the screen.
     pub fn tip(&self) -> Vec2 {
         self.tip
+    }
+
+    /// 0 while there is no wheel, 1 when the mouse is well inside it.
+    pub fn wheel(&self) -> f32 {
+        self.wheel
     }
 
     pub fn is_carrying(&self) -> bool {
@@ -450,6 +501,8 @@ impl Pet {
             eyes_shut: asleep || (self.clock % 3.7) < 0.12,
             ears_back: (self.speed / 1800.0).min(1.0),
             carrying: self.carrying,
+            wheel: self.wheel,
+            wheel_angle: self.wheel_angle,
         }
     }
 }
@@ -468,6 +521,8 @@ pub(crate) struct Pose {
     pub eyes_shut: bool,
     pub ears_back: f32,
     pub carrying: bool,
+    pub wheel: f32,
+    pub wheel_angle: f32,
 }
 
 /// The fraction of the way to a target to cover in `dt` when approaching it at

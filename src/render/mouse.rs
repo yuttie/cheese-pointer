@@ -1,6 +1,7 @@
 //! The animal itself.
 
 use super::solid::{Ball, Canvas, OUTLINE, disc, finish, radii};
+use super::wheel::Wheel;
 use super::{CHEESE, CHEESE_EDGE, Coat, Facing, INK, fade, mix, rgb};
 use crate::camera::{TO_VIEWER, nearness, project};
 use crate::pet::{Pet, Pose, TAIL_JOINTS};
@@ -9,13 +10,16 @@ use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
 
 const NOSE_HEIGHT: f32 = 5.4;
+const NECK: f32 = 15.0;
 
 pub struct Model {
     /// The tip of the nose.
     pub nose: Vec3,
+    pub wheel: Wheel,
     head: Facing,
     body: Facing,
     tail: [Vec3; TAIL_JOINTS],
+    in_wheel: f32,
     /// How much the body is flattened by lying down.
     squat: f32,
 }
@@ -35,15 +39,19 @@ impl Model {
             at: place(pet.neck),
             forward: (pet.neck - pet.rump).normalize_or(head.forward),
         };
+        let wheel = Wheel::new(head, pose.wheel_angle, pose.wheel);
         let tail = std::array::from_fn(|i| {
             let height = 1.6 + 4.4 * (1.0 - i as f32 / 4.0).max(0.0);
-            place(pet.tail[i]).extend(height)
+            let lying = place(pet.tail[i]).extend(height);
+            lying.lerp(wheel.tail_joint(i, pose.clock), pose.wheel)
         });
         let mut model = Self {
             nose: Vec3::ZERO,
+            wheel,
             head,
             body,
             tail,
+            in_wheel: pose.wheel,
             squat: 1.0 - 0.14 * pose.curl,
         };
         model.nose = model.at_head(0.0, 0.0, NOSE_HEIGHT);
@@ -52,12 +60,14 @@ impl Model {
 
     /// A point `behind` the tip of the nose, as the head is turned.
     fn at_head(&self, behind: f32, side: f32, up: f32) -> Vec3 {
+        let up = up + self.in_wheel * Wheel::floor(behind);
         self.head.point(-behind, side, up)
     }
 
     /// A point `behind` the neck, as the body is turned.
     fn at_body(&self, behind: f32, side: f32, up: f32) -> Vec3 {
-        self.body.point(-behind, side, up * self.squat)
+        let up = up * self.squat + self.in_wheel * Wheel::floor(NECK + behind);
+        self.body.point(-behind, side, up)
     }
 
     pub fn draw(&self, canvas: &mut Canvas, coat: &Coat, pose: &Pose) {
@@ -107,6 +117,8 @@ impl Model {
     }
 
     fn shadow(&self, canvas: &mut Canvas, pose: &Pose) {
+        // In the wheel there is no ground right below; the wheel has its own.
+        let alpha = 1.0 - pose.wheel;
         // Jumping would move the nose off the cursor, so the ground drops.
         let drop = Vec3::Z * -9.0 * (pose.startle * PI).sin().max(0.0);
         for (grow, strength) in [(3.0, 0.08), (0.0, 0.12)] {
@@ -118,7 +130,7 @@ impl Model {
                 let forward = self.body.direction(long + grow, 0.0).extend(0.0);
                 let side = self.body.direction(0.0, wide + grow).extend(0.0);
                 let shadow = disc(center, forward, side);
-                canvas.fill(&shadow, fade(Color::BLACK, strength));
+                canvas.fill(&shadow, fade(Color::BLACK, strength * alpha));
             }
         }
     }

@@ -9,6 +9,7 @@
 
 mod mouse;
 mod solid;
+mod wheel;
 
 use crate::camera::project;
 use crate::pet::{ParticleKind, Pet};
@@ -128,7 +129,13 @@ pub fn draw(pet: &Pet, coat: &Coat, target: &mut PixmapMut, origin: Vec2, scale:
     let mut canvas = Canvas::new(target, view);
 
     particles(&mut canvas, pet, &edges, |kind| kind == ParticleKind::Dust);
+    if pose.wheel > 0.0 {
+        wheel::draw_behind(&mut canvas, &model.wheel);
+    }
     model.draw(&mut canvas, coat, &pose);
+    if pose.wheel > 0.0 {
+        wheel::draw_in_front(&mut canvas, &model.wheel);
+    }
     particles(&mut canvas, pet, &edges, |kind| kind != ParticleKind::Dust);
 }
 
