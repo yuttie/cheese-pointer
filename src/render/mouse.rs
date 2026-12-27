@@ -14,7 +14,7 @@ use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project};
 use crate::pet::{Build, Pet, Pose, TAIL_JOINTS};
 use glam::{Vec2, Vec3};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
 
 /// How long the head is in the description of its parts below. That of the trunk
@@ -54,9 +54,10 @@ const JAW: [(Vec3, f32); 2] = [
 ];
 const EYE_AT: Vec3 = Vec3::new(9.0, 3.8, 1.1);
 const EYE_RADIUS: f32 = 1.7;
-const EAR_ROOT: Vec3 = Vec3::new(1.8, 4.2, 4.0);
-const EAR_LENGTH: f32 = 10.8;
-const EAR_HALF_WIDTH: f32 = 5.0;
+const EAR_ROOT: Vec3 = Vec3::new(2.8, 4.5, 4.7);
+const EAR_LENGTH: f32 = 11.6;
+/// Of its skin when laid flat.
+const EAR_HALF_WIDTH: f32 = 6.6;
 
 /// What melts into what.
 const FUR: u8 = 0;
@@ -389,61 +390,80 @@ impl Model {
         );
     }
 
+    /// An ear is a skin that is rolled up into a tube where it grows out of the
+    /// head, and opens into a round shell further up.
     fn ear(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
-        const SECTORS: usize = 12;
-        const CUP: f32 = 0.42;
+        const ROWS: usize = 11;
+        const COLUMNS: usize = 15;
+        /// From where on the end of the skin is round.
+        const ROUND: f32 = 0.42;
+
         let twitch = 0.12 * (pose.clock * 1.3 + side).sin().powi(9);
         // Ears fold back when running fast and when asleep.
         let fold = pose.ears_back.max(0.5 * pose.curl) - 0.3 * pose.startle + twitch;
-        // A fat neck pushes the ears ahead, or it would show through them when
-        // the mouse looks at the viewer.
-        let pushed = self.build.fat * (2.0 * self.head.forward.y).clamp(0.0, 1.0);
-        let axis = self.head_direction(
-            Vec3::new(
-                -0.3 + 0.9 * pushed - 0.7 * fold,
-                side * 0.72,
-                0.72 - 0.35 * fold,
-            )
-            .normalize(),
+        // When the mouse looks up at the viewer, the neck pushes the ears ahead,
+        // and more so when it is fat. Otherwise it would poke through them.
+        let pushed = (0.25 + self.build.fat) * (2.0 * self.head.forward.y).clamp(0.0, 1.0);
+        // When its back is turned, it lays them along its neck. Otherwise the
+        // viewer would look right down the nearer one, as into an open mouth.
+        let away = (-2.0 * self.head.forward.y).clamp(0.0, 1.0);
+        let fold = fold + 0.35 * away * (1.0 - fold).clamp(0.0, 1.0);
+        let up = Vec3::new(
+            -0.3 + 0.9 * pushed - 0.2 * away - 0.7 * fold,
+            side * (0.72 + 0.1 * away),
+            0.72 - 0.2 * away - 0.35 * fold,
         );
+        let up = self.head_direction(up.normalize());
         // The hollow looks ahead and to the side.
-        let open = self.head_direction(Vec3::new(0.85, side * 0.5, 0.1));
-        let open = (open - axis * open.dot(axis)).normalize();
+        let open = Vec3::new(0.7 - 0.1 * away, side * 0.7, 0.1 + 0.2 * away);
+        let open = self.head_direction(open);
+        let open = (open - up * open.dot(up)).normalize();
         // Cheat like a cartoon: the ear turns past the angles from which it
         // would be seen edge-on.
         let seen = open.dot(TO_VIEWER);
-        let shown = seen + 0.35 * (1.0 - seen.abs()) * seen / (seen * seen + 0.004).sqrt();
+        let shown = seen + 0.15 * (1.0 - seen.abs()) * seen / (seen * seen + 0.004).sqrt();
         let aside = (open - TO_VIEWER * seen).normalize_or(Vec3::X);
         let open = aside * (1.0 - shown * shown).sqrt() + TO_VIEWER * shown;
-        let axis = (axis - open * axis.dot(open)).normalize();
-        let across = axis.cross(open);
+        let up = (up - open * up.dot(open)).normalize();
+        let outward = up.cross(open) * side;
         let root = self.on_head(Vec3::new(
-            EAR_ROOT.x + 2.5 * pushed,
-            EAR_ROOT.y * side,
+            EAR_ROOT.x + 2.5 * pushed + 1.2 * away,
+            (EAR_ROOT.y + 0.7 * away) * side,
             EAR_ROOT.z,
         ));
-        let length = EAR_LENGTH * self.head_scale;
-        let half_width = EAR_HALF_WIDTH * self.head_scale;
-        let middle = root + axis * length * 0.46;
 
-        // `out` is 0 in the middle of the ear and 1 at its rim.
-        let corner = |out: f32, sector: usize| {
-            let (sin, cos) = (sector as f32 / SECTORS as f32 * TAU).sin_cos();
-            // Narrow where it grows out of the head.
-            let width = half_width * (1.0 - 0.38 * (cos * out).max(0.0));
-            let radial = across * sin * width - axis * cos * length * 0.5;
-            let hollow = CUP * half_width * (1.0 - out * out);
-            let deep = mix(palette.skin, palette.flesh, 0.5 + 0.5 * cos * out);
-            let front = if out > 0.99 {
-                mix(palette.fur, palette.skin, 0.4)
-            } else {
-                deep
-            };
+        // `t` goes from the root to the tip and `v` across the skin, from -1 at
+        // the edge towards the top of the head to 1 at the outer one.
+        let skin = |t: f32, v: f32| {
+            // The skin is a strip with a round end ...
+            let round = ((t - ROUND) / (1.0 - ROUND)).max(0.0);
+            let width = EAR_HALF_WIDTH * (1.0 - round * round).max(0.0).sqrt();
+            // ... that is bent less and less.
+            let bend = 0.75 + 1.95 * (1.0 - t).powi(2);
+            let r = width / bend;
+            let (sin, cos) = (v * bend).sin_cos();
+            let back = EAR_HALF_WIDTH / 2.7 + 0.9 * (t * 2.6).sin();
+            outward * r * sin + open * (r * (1.0 - cos) - back) + up * EAR_LENGTH * t
+        };
+        // The body is soft and makes room for an ear on the viewer's side, or on
+        // the side that it bends to. As the projection is parallel, moving the
+        // ear towards the viewer only changes what is in front of what.
+        let sideways = self.head.direction(0.0, side);
+        let bent = (-sideways.dot(self.body.forward)).max(0.0);
+        let room = 5.0 * (2.0 * sideways.y + away).clamp(0.0, 1.0).max(2.0 * bent);
+        let deep = palette.flesh * Vec3::new(0.92, 0.75, 0.78);
+        let corner = |t: f32, v: f32| {
+            const D: f32 = 0.01;
+            let along = skin(t + D, v) - skin(t - D, v);
+            let across = skin(t, v + D) - skin(t, v - D);
+            let normal = across.cross(along).normalize_or(open) * side;
             Corner {
-                at: middle + radial * out - open * hollow,
-                normal: open - radial.normalize() * 2.0 * CUP * out,
-                front,
-                back: mix(palette.fur, palette.skin, 0.18),
+                at: root
+                    + (skin(t, v) + TO_VIEWER * room * (5.0 * t).clamp(0.0, 1.0)) * self.head_scale,
+                normal,
+                // It is darker down in the hollow.
+                front: mix(deep, palette.skin, (t * 1.9 + 0.1).clamp(0.0, 1.0)),
+                back: mix(palette.fur, palette.skin, 0.18 * t),
             }
         };
         let flesh = Flesh {
@@ -451,20 +471,43 @@ impl Model {
             blend: 0.0,
             contour: Some(palette.outline),
         };
-        for sector in 0..SECTORS {
-            let next = (sector + 1) % SECTORS;
-            for (inner, outer) in [(0.0, 0.45), (0.45, 0.8), (0.8, 1.0)] {
-                let [a, b] = [corner(outer, sector), corner(outer, next)];
-                let [c, d] = [corner(inner, sector), corner(inner, next)];
-                sculpt.sheet([a, b, c], flesh);
-                if inner > 0.0 {
-                    sculpt.sheet([b, d, c], flesh);
-                }
+        // Evenly spaced along the edge.
+        let row = |i: usize| match i as f32 / (ROWS - 1) as f32 * 3.0 - 1.0 {
+            // This starts inside the head.
+            straight @ ..0.0 => ROUND + 1.3 * ROUND * straight,
+            round => ROUND + (1.0 - ROUND) * (0.73 * round).sin(),
+        };
+        let rows: [[Corner; COLUMNS]; ROWS] = std::array::from_fn(|i| {
+            std::array::from_fn(|j| corner(row(i), 2.0 * j as f32 / (COLUMNS - 1) as f32 - 1.0))
+        });
+        sculpt.curved_sheet(&rows, flesh);
+        // The bottom of the tube narrows into the ear canal, where no light gets.
+        let dark = palette.flesh * Vec3::new(0.86, 0.6, 0.64);
+        let canal = Corner {
+            at: root + (skin(0.0, 0.0) * 0.3 + up * 0.5) * self.head_scale,
+            normal: Vec3::Y,
+            front: dark,
+            back: dark,
+        };
+        let bottom: [Corner; COLUMNS + 1] = std::array::from_fn(|j| {
+            let v = 2.0 * (j % COLUMNS) as f32 / (COLUMNS - 1) as f32 - 1.0;
+            let wall = corner(0.15 * (1.0 - v * v), v);
+            // A little into the wall, to leave no gap.
+            Corner {
+                at: wall.at - wall.normal * 0.15,
+                ..wall
             }
-        }
+        });
+        let hidden = Flesh {
+            contour: None,
+            ..flesh
+        };
+        sculpt.curved_sheet(&[bottom, [canal; COLUMNS + 1]], hidden);
         let edge = mix(palette.fur, palette.skin, 0.25);
-        let rim: [Ball; SECTORS + 1] =
-            std::array::from_fn(|i| ball(corner(1.0, i % SECTORS).at, 0.45, edge));
+        let rim: Vec<Ball> = (rows.iter().map(|row| row[0]))
+            .chain(rows.iter().rev().map(|row| row[COLUMNS - 1]))
+            .map(|corner| ball(corner.at, 0.36, edge))
+            .collect();
         sculpt.smooth_limb(&rim, flesh);
     }
 

@@ -66,6 +66,8 @@ pub struct Tint {
 pub struct Sculpt {
     limbs: Vec<(Vec<Piece>, Flesh)>,
     sheets: Vec<([Corner; 3], Flesh)>,
+    /// Where curved sheets turn away from the viewer.
+    folds: Vec<(Piece, Flesh)>,
     tints: Vec<Tint>,
 }
 
@@ -111,6 +113,21 @@ impl Sculpt {
 
     pub fn sheet(&mut self, corners: [Corner; 3], flesh: Flesh) {
         self.sheets.push((corners, flesh));
+    }
+
+    /// A curved sheet through rows of equally many corners. It gets a contour
+    /// where it folds over, but not along its border.
+    pub fn curved_sheet<const N: usize>(&mut self, rows: &[[Corner; N]], flesh: Flesh) {
+        for pair in rows.windows(2) {
+            for i in 1..N {
+                let [a, b, c, d] = [pair[0][i - 1], pair[0][i], pair[1][i - 1], pair[1][i]];
+                for corners in [[a, b, c], [b, d, c]] {
+                    self.sheet(corners, flesh);
+                    self.folds
+                        .extend(fold(&corners).map(|piece| (piece, flesh)));
+                }
+            }
+        }
     }
 
     pub fn tint(&mut self, tint: Tint) {
@@ -181,7 +198,13 @@ impl Sculpt {
         }
         for (limb, flesh) in &self.limbs {
             if let Some(color) = flesh.contour {
-                limb.iter().for_each(|piece| film.contour(piece, color));
+                limb.iter()
+                    .for_each(|piece| film.contour(piece, flesh, color));
+            }
+        }
+        for (piece, flesh) in &self.folds {
+            if let Some(color) = flesh.contour {
+                film.contour(piece, flesh, color);
             }
         }
         film
@@ -212,6 +235,24 @@ impl Area {
 /// Screen coordinates, with the nearness to the viewer as the third.
 fn to_view(point: Vec3) -> Vec3 {
     project(point).extend(nearness(point))
+}
+
+/// The line on which a curved triangle is seen edge-on.
+fn fold(corners: &[Corner; 3]) -> Option<Piece> {
+    let facing = corners.map(|corner| nearness(corner.normal));
+    let mut ends = [(0, 1), (1, 2), (2, 0)].into_iter().filter_map(|(i, j)| {
+        let turns = (facing[i] < 0.0) != (facing[j] < 0.0);
+        turns.then(|| Ball {
+            at: mix(
+                corners[i].at,
+                corners[j].at,
+                facing[i] / (facing[i] - facing[j]),
+            ),
+            r: 0.0,
+            color: Vec3::ZERO,
+        })
+    });
+    Some(Piece::new(&ends.next()?, &ends.next()?))
 }
 
 /// The box around two boxes.
@@ -324,6 +365,8 @@ struct Sample {
     near: f32,
     normal: Vec3,
     color: Rgb,
+    /// From 0 to 1, at the foot of something in front of it.
+    shadow: f32,
     /// The number of the flesh, or one of the two below.
     what: u8,
 }
@@ -357,6 +400,7 @@ impl Film {
             near: f32::NEG_INFINITY,
             normal: Vec3::Z,
             color: Vec3::ZERO,
+            shadow: 0.0,
             what: NOTHING,
         };
         Self {
@@ -495,7 +539,7 @@ impl Film {
         });
     }
 
-    fn contour(&mut self, limb: &Piece, color: Rgb) {
+    fn contour(&mut self, limb: &Piece, flesh: &Flesh, color: Rgb) {
         let nearest = limb.start.z + limb.along.z.max(0.0) - CONTOUR_GAP;
         self.within(limb.bounds(CONTOUR), |at, sample| {
             if sample.near >= nearest {
@@ -509,11 +553,19 @@ impl Film {
             };
             // It is a flat collar around the widest part of the limb.
             let near = limb.start.z + limb.along.z * t - CONTOUR_GAP;
-            if distance > 0.0 && distance < width && near > sample.near {
+            if distance <= 0.0 || distance >= width || near <= sample.near {
+                return;
+            }
+            if sample.what == flesh.id && flesh.blend == 0.0 {
+                // Within a thin part, only a shadow.
+                let shadow = smoothstep(0.0, 1.5, near - sample.near);
+                sample.shadow = sample.shadow.max(shadow);
+            } else {
                 *sample = Sample {
                     near,
                     normal: Vec3::Z,
                     color,
+                    shadow: 0.0,
                     what: LINE,
                 };
             }
@@ -561,6 +613,7 @@ impl Sample {
                 near,
                 normal,
                 color,
+                shadow: 0.0,
                 what: flesh.id,
             };
         }
@@ -578,7 +631,8 @@ impl Sample {
         let lit = smoothstep(-0.45, 0.8, light) - ground;
         let shade = self.color * Vec3::new(0.78, 0.70, 0.78);
         let color = mix(shade, self.color, lit.max(0.0));
-        mix(color, Vec3::ONE, 0.35 * smoothstep(0.7, 1.05, light))
+        let color = mix(color, Vec3::ONE, 0.35 * smoothstep(0.7, 1.05, light));
+        color * (1.0 - 0.55 * self.shadow)
     }
 }
 
