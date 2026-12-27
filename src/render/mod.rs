@@ -49,7 +49,7 @@ impl Coat {
 
 impl Default for Coat {
     fn default() -> Self {
-        Self::from_fur(0xa9, 0xa6, 0xb4)
+        Self::from_fur(0xbc, 0xb8, 0xc6)
     }
 }
 
@@ -58,7 +58,7 @@ impl FromStr for Coat {
 
     fn from_str(name: &str) -> Result<Self, String> {
         let hex = match name {
-            "gray" | "grey" => "a9a6b4",
+            "gray" | "grey" => "bcb8c6",
             "white" => "f6f1ea",
             "brown" => "b0835a",
             "black" => "3a3740",

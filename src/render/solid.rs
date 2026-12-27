@@ -89,7 +89,7 @@ impl<'a, 'b> Canvas<'a, 'b> {
         let circles: Vec<_> = balls.iter().map(Ball::circle).collect();
         // Paint ever smaller copies of the shape, ever closer to the light. The
         // shades follow the form, whatever it is, and need no clipping.
-        let dark = mix(color, Color::from_rgba8(40, 24, 62, 255), 0.34);
+        let dark = mix(color, Color::from_rgba8(74, 40, 88, 255), 0.26);
         let light = mix(color, Color::WHITE, 0.42);
         for i in 0..SHADES {
             let t = i as f32 / (SHADES - 1) as f32;
