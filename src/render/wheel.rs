@@ -3,7 +3,7 @@
 use super::canvas::{Canvas, disc};
 use super::{Facing, fade, rgb};
 use crate::camera::project;
-use crate::pet::{BODY_LENGTH, HEAD_LENGTH, WHEEL_RADIUS};
+use crate::pet::{Build, WHEEL_RADIUS};
 use glam::Vec3;
 use std::f32::consts::TAU;
 use tiny_skia::Color;
@@ -11,8 +11,6 @@ use tiny_skia::Color;
 const HALF_WIDTH: f32 = 11.0;
 /// Between the wheel and the ground.
 const GAP: f32 = 2.5;
-/// How far the wheel's middle is behind the tip of the nose.
-const BEHIND_NOSE: f32 = (HEAD_LENGTH + BODY_LENGTH) / 2.0 + 2.5;
 const RUNGS: usize = 14;
 const SPOKES: usize = 5;
 
@@ -25,6 +23,8 @@ const STAND_EDGE: Color = rgb(110, 34, 38);
 pub struct Wheel {
     /// On the ground below the hub, looking the way the mouse runs.
     base: Facing,
+    /// How far that is behind the tip of the nose.
+    behind_nose: f32,
     angle: f32,
     /// From 0 to 1 while it appears.
     presence: f32,
@@ -33,12 +33,14 @@ pub struct Wheel {
 }
 
 impl Wheel {
-    pub fn new(nose: Facing, angle: f32, presence: f32) -> Self {
+    pub fn new(nose: Facing, build: &Build, angle: f32, presence: f32) -> Self {
+        let behind_nose = (build.head + build.trunk) / 2.0 + 2.5;
         Self {
             base: Facing {
-                at: nose.at - nose.forward * BEHIND_NOSE,
+                at: nose.at - nose.forward * behind_nose,
                 forward: nose.forward,
             },
+            behind_nose,
             angle,
             presence,
             back: if nose.forward.perp().y > 0.0 {
@@ -50,8 +52,8 @@ impl Wheel {
     }
 
     /// How high the inside of the wheel is above the ground, `behind` the nose.
-    pub fn floor(behind: f32) -> f32 {
-        let off = (behind - BEHIND_NOSE).clamp(-WHEEL_RADIUS, WHEEL_RADIUS);
+    pub fn floor(&self, behind: f32) -> f32 {
+        let off = (behind - self.behind_nose).clamp(-WHEEL_RADIUS, WHEEL_RADIUS);
         GAP + WHEEL_RADIUS - (WHEEL_RADIUS * WHEEL_RADIUS - off * off).sqrt()
     }
 

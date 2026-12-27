@@ -11,13 +11,18 @@ use std::time::Duration;
 /// Turns your mouse pointer into an actual mouse.
 ///
 /// Options given here override ~/.config/cheese-pointer/config.toml, which accepts
-/// the same names: size, fur, sleep_after and follow.
+/// the same names: size, head, fur, sleep_after and follow.
 #[derive(Parser, Debug, Default)]
 #[command(version)]
 pub struct Args {
     /// Size of the mouse; 1.0 is about 40 logical pixels without the tail
     #[arg(long, value_name = "FACTOR")]
     size: Option<f32>,
+
+    /// The head's share of the length without the tail, from 0.28 like a grown
+    /// mouse to 0.45 like a cartoon; the bigger, the shorter the mouse
+    #[arg(long, value_name = "SHARE")]
+    head: Option<f32>,
 
     /// gray, white, brown, black, cream or a colour such as "#c08040"
     #[arg(long, value_name = "COLOUR")]
@@ -40,6 +45,7 @@ pub struct Args {
 #[serde(deny_unknown_fields)]
 struct File {
     size: Option<f32>,
+    head: Option<f32>,
     fur: Option<String>,
     sleep_after: Option<f32>,
     follow: Option<bool>,
@@ -87,6 +93,13 @@ fn merge(args: Args, file: File) -> Result<Config> {
         );
         config.settings.size = size;
     }
+    if let Some(head) = args.head.or(file.head) {
+        ensure!(
+            (0.28..=0.45).contains(&head),
+            "head must be between 0.28 and 0.45, not {head}"
+        );
+        config.settings.head = head;
+    }
     if let Some(seconds) = args.sleep_after.or(file.sleep_after) {
         ensure!(
             (1.0..=86400.0).contains(&seconds),
@@ -123,18 +136,16 @@ mod tests {
     #[test]
     fn nonsense_is_rejected() {
         assert!(toml::from_str::<File>("colour = \"white\"").is_err());
-        for (size, sleep_after) in [
-            (0.0, 20.0),
-            (f32::NAN, 20.0),
-            (1.0, 0.0),
-            (1.0, f32::INFINITY),
+        for line in [
+            "size = 0",
+            "size = nan",
+            "head = 0.2",
+            "head = 0.5",
+            "sleep_after = 0",
+            "sleep_after = inf",
         ] {
-            let args = Args {
-                size: Some(size),
-                sleep_after: Some(sleep_after),
-                ..Args::default()
-            };
-            assert!(merge(args, File::default()).is_err());
+            let file = toml::from_str(line).unwrap();
+            assert!(merge(Args::default(), file).is_err(), "{line} was accepted");
         }
     }
 }

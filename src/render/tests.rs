@@ -5,6 +5,14 @@ use tiny_skia::Pixmap;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 
+/// The usual build and the extremes that the program accepts.
+fn builds() -> [Settings; 3] {
+    [Settings::default().head, 0.28, 0.45].map(|head| Settings {
+        head,
+        ..Settings::default()
+    })
+}
+
 #[test]
 fn coats_are_parsed_by_name_and_by_hex() {
     assert_eq!("gray".parse(), Ok(Coat::default()));
@@ -15,11 +23,12 @@ fn coats_are_parsed_by_name_and_by_hex() {
 }
 
 /// Draws the pet with just enough room around it, the nose in the middle.
-fn picture(pet: &Pet) -> Pixmap {
-    let reach = pet.reach_now().ceil();
+fn picture(pet: &Pet, scale: f32) -> Pixmap {
+    let reach = pet.reach().ceil();
     let origin = pet.tip() - Vec2::splat(reach);
-    let mut pixmap = Pixmap::new(2 * reach as u32, 2 * reach as u32).unwrap();
-    draw(pet, &Coat::default(), &mut pixmap.as_mut(), origin, 1.0);
+    let side = (2.0 * reach * scale) as u32;
+    let mut pixmap = Pixmap::new(side, side).unwrap();
+    draw(pet, &Coat::default(), &mut pixmap.as_mut(), origin, scale);
     pixmap
 }
 
@@ -41,16 +50,20 @@ fn nothing_is_ever_cut_off() {
     std::thread::scope(|threads| {
         for heading in 0..16 {
             let way = Vec2::from_angle(heading as f32 * std::f32::consts::TAU / 16.0);
-            threads.spawn(move || live_through_everything(way));
+            threads.spawn(move || {
+                for settings in builds() {
+                    live_through_everything(way, settings);
+                }
+            });
         }
     });
 }
 
-fn live_through_everything(way: Vec2) {
+fn live_through_everything(way: Vec2, settings: Settings) {
     let settings = Settings {
         size: 1.5,
         sleep_after: Duration::from_secs(3),
-        ..Settings::default()
+        ..settings
     };
     let mut pet = Pet::new(settings, Vec2::ZERO);
     let mut nose = Vec2::ZERO;
@@ -59,7 +72,7 @@ fn live_through_everything(way: Vec2) {
             nose += way * speed;
             pet.update(FRAME, nose, if frame == 0 { events } else { &[] });
             if frame % 5 == 0 {
-                assert_nothing_is_cut_off(&picture(&pet), what);
+                assert_nothing_is_cut_off(&picture(&pet, 1.0), what);
             }
         }
     };
@@ -74,33 +87,45 @@ fn live_through_everything(way: Vec2) {
 
 #[test]
 fn the_hot_spot_is_at_the_nose_whichever_way_it_faces() {
-    for heading in 0..32 {
-        let way = Vec2::from_angle(heading as f32 * std::f32::consts::TAU / 32.0);
-        let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
-        for i in 0..60 {
-            pet.update(FRAME, way * i as f32 * 4.0, &[]);
+    for settings in builds() {
+        for heading in 0..32 {
+            assert_the_nose_is_at_the_hot_spot(settings, heading);
         }
-        let pixmap = picture(&pet);
-        let middle = pixmap.width() as i32 / 2;
-        let close = |from: i32, to: i32| {
-            (from..=to).any(|d| {
-                let p = way * d as f32;
-                let (x, y) = (middle + p.x.round() as i32, middle + p.y.round() as i32);
-                alpha(&pixmap, x as u32, y as u32) == 255
-            })
-        };
-        assert!(close(-3, 1), "nothing at the hot spot, heading {heading}");
-        let pink = (-3..=3).any(|x| {
-            (-3..=3).any(|y| {
-                let pixel = pixmap.pixel((middle + x) as u32, (middle + y) as u32);
-                let color = pixel.unwrap().demultiply();
-                color.red() > color.green().saturating_add(50)
-            })
-        });
-        assert!(pink, "the nose is hidden, heading {heading}");
-        assert!(
-            !close(5, 14),
-            "something is in front of it, heading {heading}"
-        );
     }
+}
+
+fn assert_the_nose_is_at_the_hot_spot(settings: Settings, heading: usize) {
+    let way = Vec2::from_angle(heading as f32 * std::f32::consts::TAU / 32.0);
+    let mut pet = Pet::new(settings, Vec2::ZERO);
+    for i in 0..60 {
+        pet.update(FRAME, way * i as f32 * 4.0, &[]);
+    }
+    let pixmap = picture(&pet, 1.0);
+    let middle = pixmap.width() as i32 / 2;
+    let close = |from: i32, to: i32| {
+        (from..=to).any(|d| {
+            let p = way * d as f32;
+            let (x, y) = (middle + p.x.round() as i32, middle + p.y.round() as i32);
+            alpha(&pixmap, x as u32, y as u32) == 255
+        })
+    };
+    assert!(
+        close(-3, 1),
+        "nothing at the hot spot, heading {heading}, {settings:?}"
+    );
+    // Large enough for the colour of the nose not to blend with the fur.
+    let pixmap = picture(&pet, 2.0);
+    let middle = pixmap.width() as i32 / 2;
+    let pink = (-6..=6).any(|x| {
+        (-6..=6).any(|y| {
+            let pixel = pixmap.pixel((middle + x) as u32, (middle + y) as u32);
+            let color = pixel.unwrap().demultiply();
+            color.red() > color.green().saturating_add(60)
+        })
+    });
+    assert!(pink, "the nose is hidden, heading {heading}, {settings:?}");
+    assert!(
+        !close(5, 14),
+        "something is in front of it, heading {heading}, {settings:?}"
+    );
 }

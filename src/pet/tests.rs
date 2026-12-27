@@ -17,10 +17,11 @@ fn run(pet: &mut Pet, seconds: f32, cursor: Vec2) {
 }
 
 fn assert_intact(pet: &Pet) {
-    assert!((pet.nose.distance(pet.neck) - HEAD_LENGTH).abs() < 0.01);
-    assert!((pet.neck.distance(pet.rump) - BODY_LENGTH).abs() < 0.01);
+    let build = pet.build;
+    assert!((pet.nose.distance(pet.neck) - build.head).abs() < 0.01);
+    assert!((pet.neck.distance(pet.rump) - build.trunk).abs() < 0.01);
     for pair in pet.tail.windows(2) {
-        assert!((pair[0].distance(pair[1]) - TAIL_SEGMENT).abs() < 0.01);
+        assert!((pair[0].distance(pair[1]) - build.tail_segment).abs() < 0.01);
     }
     for joint in pet.tail.windows(3) {
         let turn = (joint[1] - joint[0]).angle_to(joint[2] - joint[1]);
@@ -29,7 +30,7 @@ fn assert_intact(pet: &Pet) {
             "the tail is kinked by {turn}"
         );
     }
-    let reach = Pet::reach(&pet.settings);
+    let reach = pet.reach();
     assert!(pet.tail.iter().all(|p| p.distance(pet.nose) < reach));
 }
 
@@ -64,8 +65,8 @@ fn the_body_trails_behind_the_direction_of_travel() {
     for i in 0..120 {
         pet.update(FRAME, Vec2::new(500.0 + i as f32 * 5.0, 500.0), &[]);
     }
-    assert!(pet.neck.x < pet.nose.x - 0.95 * HEAD_LENGTH);
-    assert!(pet.rump.x < pet.neck.x - 0.95 * BODY_LENGTH);
+    assert!(pet.neck.x < pet.nose.x - 0.95 * pet.build.head);
+    assert!(pet.rump.x < pet.neck.x - 0.95 * pet.build.trunk);
 }
 
 #[test]

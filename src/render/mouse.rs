@@ -12,15 +12,14 @@ use super::sculpt::{Ball, Corner, Flesh, Rgb, Sculpt, Tint, mix};
 use super::wheel::Wheel;
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project};
-use crate::pet::{BODY_LENGTH, HEAD_LENGTH, Pet, Pose, TAIL_JOINTS};
+use crate::pet::{Build, Pet, Pose, TAIL_JOINTS};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{Color, PathBuilder};
 
-/// The size of the head, whose parts are described as if it were 14 long.
-const HEAD_SCALE: f32 = HEAD_LENGTH / 14.0;
-/// How stout the trunk and the legs are, compared to their description.
-const GIRTH: f32 = 1.08;
+/// How long the head is in the description of its parts below. That of the trunk
+/// and the legs is for a [`girth`](Build::girth) of 1.0.
+const HEAD_LENGTH: f32 = 14.0;
 
 /// Where the spine lies and how thick the trunk is around it: the distance
 /// from the skull as a share of the body, the height and the radius. The back
@@ -36,9 +35,9 @@ const TRUNK: [(f32, f32, f32); 7] = [
 ];
 
 /// Where the skull sits on the spine.
-const NECK_HEIGHT: f32 = 7.6 * GIRTH;
+const NECK_HEIGHT: f32 = 7.6;
 /// The tip of the nose as seen from there: ahead, to the side and up.
-const NOSE: Vec3 = Vec3::new(14.0, 0.0, -1.7);
+const NOSE: Vec3 = Vec3::new(HEAD_LENGTH, 0.0, -1.7);
 /// The skull from the neck to the muzzle, with radii.
 const SKULL: [(Vec3, f32); 5] = [
     (Vec3::new(0.0, 0.0, -0.6), 5.0),
@@ -56,8 +55,8 @@ const JAW: [(Vec3, f32); 2] = [
 const EYE_AT: Vec3 = Vec3::new(9.0, 3.8, 1.1);
 const EYE_RADIUS: f32 = 1.7;
 const EAR_ROOT: Vec3 = Vec3::new(1.8, 4.2, 4.0);
-const EAR_LENGTH: f32 = 10.8 * HEAD_SCALE;
-const EAR_HALF_WIDTH: f32 = 5.0 * HEAD_SCALE;
+const EAR_LENGTH: f32 = 10.8;
+const EAR_HALF_WIDTH: f32 = 5.0;
 
 /// What melts into what.
 const FUR: u8 = 0;
@@ -70,6 +69,9 @@ pub struct Model {
     /// The tip of the nose.
     pub nose: Vec3,
     pub wheel: Wheel,
+    build: Build,
+    /// The size of the head compared to its description.
+    head_scale: f32,
     head: Facing,
     body: Facing,
     tail: [Vec3; TAIL_JOINTS],
@@ -140,7 +142,7 @@ impl Model {
             at: place(pet.neck),
             forward: (pet.neck - pet.rump).normalize_or(head.forward),
         };
-        let wheel = Wheel::new(head, pose.wheel_angle, pose.wheel);
+        let wheel = Wheel::new(head, pet.build(), pose.wheel_angle, pose.wheel);
         let tail = std::array::from_fn(|i| {
             let height = 0.9 + 2.5 * (1.0 - i as f32 / 4.0).max(0.0).powi(2);
             // A tail is never quite straight, but it keeps its shape.
@@ -153,6 +155,8 @@ impl Model {
         let mut model = Self {
             nose: Vec3::ZERO,
             wheel,
+            build: *pet.build(),
+            head_scale: pet.build().head / HEAD_LENGTH,
             head,
             body,
             tail,
@@ -171,11 +175,11 @@ impl Model {
     fn at(&self, behind: f32, side: f32, up: f32) -> Vec3 {
         /// Within this distance of the neck, the spine is curved.
         const CURVE: f32 = 7.0;
-        let t = (behind - HEAD_LENGTH + CURVE) / (2.0 * CURVE);
+        let t = (behind - self.build.head + CURVE) / (2.0 * CURVE);
         let (at, forward) = if t <= 0.0 {
             (self.head.point(-behind, 0.0, 0.0), self.head.forward)
         } else if t >= 1.0 {
-            let back = behind - HEAD_LENGTH;
+            let back = behind - self.build.head;
             (self.body.point(-back, 0.0, 0.0), self.body.forward)
         } else {
             // A Bézier curve whose control point is the neck.
@@ -185,19 +189,19 @@ impl Model {
             let forward = self.head.forward.lerp(self.body.forward, t);
             (at.extend(0.0), forward.normalize_or(self.head.forward))
         };
-        let up = up * self.squat + self.in_wheel * Wheel::floor(behind);
+        let up = up * self.squat + self.in_wheel * self.wheel.floor(behind);
         at + (forward.perp() * side).extend(up)
     }
 
     /// A point given as seen from where the skull sits on the spine: ahead, to
     /// the side and up.
     fn on_head(&self, point: Vec3) -> Vec3 {
-        let point = (NOSE + (point - NOSE) * self.swell) * HEAD_SCALE;
+        let point = (NOSE + (point - NOSE) * self.swell) * self.head_scale;
         let turn = Vec2::from_angle(self.pitch);
         let nod = |p: Vec3| turn.rotate(Vec2::new(p.x, p.z));
-        let (point, side, nose) = (nod(point), point.y, nod(NOSE * HEAD_SCALE));
-        let up = NECK_HEIGHT + point.y;
-        let floor = self.in_wheel * Wheel::floor(nose.x - point.x);
+        let (point, side, nose) = (nod(point), point.y, nod(NOSE * self.head_scale));
+        let up = NECK_HEIGHT * self.build.girth + point.y;
+        let floor = self.in_wheel * self.wheel.floor(nose.x - point.x);
         self.head.point(point.x - nose.x, side, up + floor)
     }
 
@@ -243,14 +247,14 @@ impl Model {
         for (grow, strength) in [(2.5, 0.07), (0.8, 0.08), (-0.8, 0.08)] {
             for (center, long, wide) in [
                 (
-                    self.at(HEAD_LENGTH + 0.55 * BODY_LENGTH, 0.0, 0.0),
-                    0.62 * BODY_LENGTH,
-                    8.6 * GIRTH,
+                    self.at(self.build.head + 0.55 * self.build.trunk, 0.0, 0.0),
+                    0.62 * self.build.trunk,
+                    8.6 * self.build.girth,
                 ),
                 (
-                    self.at(0.65 * HEAD_LENGTH, 0.0, 0.0),
-                    0.6 * HEAD_LENGTH,
-                    7.0 * HEAD_SCALE,
+                    self.at(0.65 * self.build.head, 0.0, 0.0),
+                    0.6 * self.build.head,
+                    7.0 * self.head_scale,
                 ),
             ] {
                 let center = center.with_z(0.0) + drop + Vec3::new(1.8, 1.2, 0.0);
@@ -269,16 +273,20 @@ impl Model {
             // Neither the neck nor the root of the tail moves by itself.
             let free = (along * PI).sin();
             let at = self.at(
-                HEAD_LENGTH + along * BODY_LENGTH,
+                self.build.head + along * self.build.trunk,
                 0.0,
-                up * GIRTH + bounce * free,
+                up * self.build.girth + bounce * free,
             );
-            ball(at, r * GIRTH * (1.0 + breath * free), palette.fur)
+            ball(
+                at,
+                r * self.build.girth * (1.0 + breath * free),
+                palette.fur,
+            )
         });
         sculpt.smooth_limb(&spine, palette.fur_flesh(2.0));
         let below = |along: f32| {
-            let at = self.at(HEAD_LENGTH + along * BODY_LENGTH, 0.0, 0.5);
-            ball(at, 4.0 * GIRTH, palette.belly)
+            let at = self.at(self.build.head + along * self.build.trunk, 0.0, 0.5);
+            ball(at, 4.0 * self.build.girth, palette.belly)
         };
         sculpt.tint(Tint {
             from: below(0.0),
@@ -291,7 +299,7 @@ impl Model {
 
     fn face(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose) {
         let part = |(at, r): (Vec3, f32), color| {
-            ball(self.on_head(at), r * self.swell * HEAD_SCALE, color)
+            ball(self.on_head(at), r * self.swell * self.head_scale, color)
         };
         let skull = SKULL.map(|piece| part(piece, palette.fur));
         sculpt.smooth_limb(&skull, palette.fur_flesh(1.5));
@@ -345,7 +353,7 @@ impl Model {
             contour: None,
         };
         let center = self.on_head(at);
-        let r = EYE_RADIUS * HEAD_SCALE * (1.0 + 0.25 * pose.startle);
+        let r = EYE_RADIUS * self.head_scale * (1.0 + 0.25 * pose.startle);
         let socket = ball(center, r + 0.3, palette.outline);
         if pose.eyes_shut {
             let outward = self.head_direction(Vec3::new(0.0, at.y.signum(), 0.35).normalize());
@@ -396,15 +404,17 @@ impl Model {
         let axis = (axis - open * axis.dot(open)).normalize();
         let across = axis.cross(open);
         let root = self.on_head(Vec3::new(EAR_ROOT.x, EAR_ROOT.y * side, EAR_ROOT.z));
-        let middle = root + axis * EAR_LENGTH * 0.46;
+        let length = EAR_LENGTH * self.head_scale;
+        let half_width = EAR_HALF_WIDTH * self.head_scale;
+        let middle = root + axis * length * 0.46;
 
         // `out` is 0 in the middle of the ear and 1 at its rim.
         let corner = |out: f32, sector: usize| {
             let (sin, cos) = (sector as f32 / SECTORS as f32 * TAU).sin_cos();
             // Narrow where it grows out of the head.
-            let width = EAR_HALF_WIDTH * (1.0 - 0.38 * (cos * out).max(0.0));
-            let radial = across * sin * width - axis * cos * EAR_LENGTH * 0.5;
-            let hollow = CUP * EAR_HALF_WIDTH * (1.0 - out * out);
+            let width = half_width * (1.0 - 0.38 * (cos * out).max(0.0));
+            let radial = across * sin * width - axis * cos * length * 0.5;
+            let hollow = CUP * half_width * (1.0 - out * out);
             let deep = mix(palette.skin, palette.flesh, 0.5 + 0.5 * cos * out);
             let front = if out > 0.99 {
                 mix(palette.fur, palette.skin, 0.4)
@@ -447,14 +457,15 @@ impl Model {
     }
 
     fn front_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
+        let girth = self.build.girth;
         // Diagonal pairs of legs move together, as in a trot.
         let (swing, lift) = Self::step(pose, if side > 0.0 { 0.0 } else { PI });
-        let chest = HEAD_LENGTH;
-        let shoulder = self.at(chest + 2.6 * GIRTH, side * 3.4 * GIRTH, 5.4 * GIRTH);
+        let chest = self.build.head;
+        let shoulder = self.at(chest + 2.6 * girth, side * 3.4 * girth, 5.4 * girth);
         let elbow = self.at(
-            chest + 3.0 * GIRTH - 0.4 * swing,
-            side * 4.8 * GIRTH,
-            3.4 * GIRTH + 0.3 * lift,
+            chest + 3.0 * girth - 0.4 * swing,
+            side * 4.8 * girth,
+            3.4 * girth + 0.3 * lift,
         );
         let (wrist, palm, ahead) = if pose.grooming {
             let rub = 1.1 * (pose.clock * 15.0 + side).sin();
@@ -466,28 +477,28 @@ impl Model {
         } else {
             (
                 self.at(
-                    chest + 0.2 * GIRTH - swing,
-                    side * 4.7 * GIRTH,
-                    1.9 * GIRTH + lift,
+                    chest + 0.2 * girth - swing,
+                    side * 4.7 * girth,
+                    1.9 * girth + lift,
                 ),
                 self.at(
-                    chest - 1.4 * GIRTH - swing,
-                    side * 4.8 * GIRTH,
-                    1.2 * GIRTH + lift,
+                    chest - 1.4 * girth - swing,
+                    side * 4.8 * girth,
+                    1.2 * girth + lift,
                 ),
                 self.head.direction(1.0, side * 0.12).extend(0.0),
             )
         };
         let arm = [
-            ball(shoulder, 3.0 * GIRTH, palette.fur),
-            ball(elbow, 2.1 * GIRTH, palette.fur),
-            ball(wrist, 1.4 * GIRTH, mix(palette.fur, palette.skin, 0.3)),
+            ball(shoulder, 3.0 * girth, palette.fur),
+            ball(elbow, 2.1 * girth, palette.fur),
+            ball(wrist, 1.4 * girth, mix(palette.fur, palette.skin, 0.3)),
         ];
         sculpt.limb(&arm, palette.fur_flesh(1.6));
         sculpt.limb(
             &[
-                ball(wrist, 1.0 * GIRTH, palette.skin),
-                ball(palm, 1.3 * GIRTH, palette.skin),
+                ball(wrist, 1.0 * girth, palette.skin),
+                ball(palm, 1.3 * girth, palette.skin),
             ],
             palette.skin_flesh(),
         );
@@ -495,38 +506,39 @@ impl Model {
     }
 
     fn hind_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
+        let girth = self.build.girth;
         let (swing, lift) = Self::step(pose, if side > 0.0 { PI } else { 0.0 });
-        let hips = HEAD_LENGTH + 0.72 * BODY_LENGTH;
-        let hip = self.at(hips, side * 3.0 * GIRTH, 6.6 * GIRTH);
+        let hips = self.build.head + 0.72 * self.build.trunk;
+        let hip = self.at(hips, side * 3.0 * girth, 6.6 * girth);
         let knee = self.at(
-            hips - 3.6 * GIRTH - 0.5 * swing,
-            side * 5.4 * GIRTH,
-            4.6 * GIRTH + 0.4 * lift,
+            hips - 3.6 * girth - 0.5 * swing,
+            side * 5.4 * girth,
+            4.6 * girth + 0.4 * lift,
         );
         let heel = self.at(
-            hips + 0.6 * GIRTH - swing,
-            side * 5.8 * GIRTH,
-            1.5 * GIRTH + 1.4 * lift,
+            hips + 0.6 * girth - swing,
+            side * 5.8 * girth,
+            1.5 * girth + 1.4 * lift,
         );
         let sole = self.at(
-            hips - 4.2 * GIRTH - swing,
-            side * 6.7 * GIRTH,
-            1.1 * GIRTH + 0.7 * lift,
+            hips - 4.2 * girth - swing,
+            side * 6.7 * girth,
+            1.1 * girth + 0.7 * lift,
         );
         let thigh = [
-            ball(hip, 5.0 * GIRTH, palette.fur),
-            ball(knee, 3.3 * GIRTH, palette.fur),
+            ball(hip, 5.0 * girth, palette.fur),
+            ball(knee, 3.3 * girth, palette.fur),
         ];
         sculpt.limb(&thigh, palette.fur_flesh(1.6));
         let shank = [
-            ball(knee, 2.5 * GIRTH, palette.fur),
-            ball(heel, 1.4 * GIRTH, palette.fur),
+            ball(knee, 2.5 * girth, palette.fur),
+            ball(heel, 1.4 * girth, palette.fur),
         ];
         sculpt.limb(&shank, palette.fur_flesh(1.6));
         sculpt.limb(
             &[
-                ball(heel, 1.1 * GIRTH, palette.skin),
-                ball(sole, 1.35 * GIRTH, palette.skin),
+                ball(heel, 1.1 * girth, palette.skin),
+                ball(sole, 1.35 * girth, palette.skin),
             ],
             palette.skin_flesh(),
         );
@@ -543,16 +555,17 @@ impl Model {
         count: usize,
         length: f32,
     ) {
+        let girth = self.build.girth;
         let across = Vec3::Z.cross(ahead).normalize_or(Vec3::X);
         for i in 0..count {
             let spread = 2.0 * i as f32 / (count - 1) as f32 - 1.0;
             let way = (ahead + across * 0.6 * spread).normalize();
-            let from = palm + across * 0.8 * GIRTH * spread;
-            let tip = palm + (across * 0.7 * spread + way * (0.6 + length)) * GIRTH;
+            let from = palm + across * 0.8 * girth * spread;
+            let tip = palm + (across * 0.7 * spread + way * (0.6 + length)) * girth;
             sculpt.limb(
                 &[
-                    ball(from, 0.6 * GIRTH, palette.skin),
-                    ball(tip, 0.5 * GIRTH, palette.skin),
+                    ball(from, 0.6 * girth, palette.skin),
+                    ball(tip, 0.5 * girth, palette.skin),
                 ],
                 palette.skin_flesh(),
             );
@@ -560,15 +573,16 @@ impl Model {
     }
 
     fn draw_tail(&self, sculpt: &mut Sculpt, palette: &Palette) {
+        let girth = self.build.girth;
         // The root is still covered by fur.
-        let root = self.at(HEAD_LENGTH + 0.95 * BODY_LENGTH, 0.0, 4.0 * GIRTH);
+        let root = self.at(self.build.head + 0.95 * self.build.trunk, 0.0, 4.0 * girth);
         let joints: Vec<_> = std::iter::once(root)
             .chain(self.tail)
             .enumerate()
             .map(|(i, at)| {
                 let t = i as f32 / TAIL_JOINTS as f32;
                 let color = mix(palette.fur, palette.skin, (t * 9.0).min(1.0));
-                ball(at, (1.15 - 0.8 * t) * GIRTH, color)
+                ball(at, (1.15 - 0.8 * t) * girth, color)
             })
             .collect();
         sculpt.smooth_limb(&joints, palette.skin_flesh());
@@ -637,7 +651,7 @@ impl Model {
             sculpt.limb(&corners, flesh);
         }
         for (ahead, side, r) in [(2.4, 3.2, 1.3), (4.0, 0.0, 0.9), (0.4, -3.6, 1.1)] {
-            let hole = ball(place((ahead, side), high), r * HEAD_SCALE, edge);
+            let hole = ball(place((ahead, side), high), r * self.head_scale, edge);
             sculpt.tint(Tint {
                 from: hole,
                 to: hole,
@@ -665,7 +679,7 @@ impl Model {
 
     fn startle(&self, canvas: &mut Canvas, pose: &Pose) {
         let lift = 5.0 * (1.0 - pose.startle);
-        let at = project(self.at(HEAD_LENGTH, 0.0, 26.0 + lift));
+        let at = project(self.at(self.build.head, 0.0, 26.0 + lift));
         let alpha = (pose.startle * 2.0).min(1.0);
         for (width, color) in [(5.0, Color::WHITE), (2.8, rgb(232, 84, 72))] {
             for (from, to) in [(-9.0, -3.0), (1.6, 1.7)] {

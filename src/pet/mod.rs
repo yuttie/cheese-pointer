@@ -8,23 +8,19 @@
 //! global space they use. Inside, everything is on the ground that the camera
 //! looks down on; heights only matter to the renderer.
 
+mod build;
 mod particles;
 
 pub use particles::{Kind as ParticleKind, Particle};
 
 use crate::camera;
+pub(crate) use build::Build;
 use glam::Vec2;
 use particles::Rng;
 use std::f32::consts::TAU;
 use std::time::Duration;
 
 pub const TAIL_JOINTS: usize = 11;
-
-/// From the tip of the nose to where the skull sits on the spine.
-pub(crate) const HEAD_LENGTH: f32 = 12.2;
-/// From there to the root of the tail.
-pub(crate) const BODY_LENGTH: f32 = 26.0;
-const TAIL_SEGMENT: f32 = 3.8;
 
 /// How far the head may turn relative to the body, in radians.
 const MAX_BEND: f32 = 1.15;
@@ -85,6 +81,8 @@ pub enum Role {
 pub struct Settings {
     /// 1.0 is a mouse about 40 logical pixels long, not counting the tail.
     pub size: f32,
+    /// The head's share of the length without the tail.
+    pub head: f32,
     pub sleep_after: Duration,
     pub role: Role,
 }
@@ -93,6 +91,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             size: 1.0,
+            head: 0.32,
             sleep_after: Duration::from_secs(20),
             role: Role::Pointer,
         }
@@ -108,6 +107,7 @@ pub enum Mood {
 
 pub struct Pet {
     settings: Settings,
+    build: Build,
     rng: Rng,
     clock: f32,
 
@@ -150,15 +150,17 @@ pub struct Pet {
 impl Pet {
     pub fn new(settings: Settings, at: Vec2) -> Self {
         let s = settings.size;
+        let build = Build::new(settings.head);
         // Start out like an ordinary pointer: nose to the upper left.
         let back = Vec2::new(1.0, 1.2).normalize();
         let tip = at;
         let at = camera::to_ground(at);
-        let neck = at + back * HEAD_LENGTH * s;
-        let rump = neck + back * BODY_LENGTH * s;
-        let tail = std::array::from_fn(|i| rump + back * (i as f32) * TAIL_SEGMENT * s);
+        let neck = at + back * build.head * s;
+        let rump = neck + back * build.trunk * s;
+        let tail = std::array::from_fn(|i| rump + back * (i as f32) * build.tail_segment * s);
         Self {
             settings,
+            build,
             rng: Rng::new(0x9e37_79b9),
             clock: 0.0,
             tip,
@@ -186,12 +188,6 @@ impl Pet {
             carrying: false,
             particles: Vec::new(),
         }
-    }
-
-    /// The radius around the nose, in logical pixels, that a drawing must cover.
-    pub fn reach(settings: &Settings) -> f32 {
-        let chain = HEAD_LENGTH + BODY_LENGTH + TAIL_SEGMENT * TAIL_JOINTS as f32;
-        (chain + 8.0) * settings.size
     }
 
     pub fn update(&mut self, dt: Duration, cursor: Vec2, events: &[Event]) {
@@ -368,7 +364,7 @@ impl Pet {
         let mut head = (self.nose - self.neck).normalize_or(Vec2::NEG_Y);
         let turn = head.angle_to(self.wheel_heading) * into_wheel;
         head = Vec2::from_angle(turn).rotate(head);
-        self.neck = self.nose - head * HEAD_LENGTH * s;
+        self.neck = self.nose - head * self.build.head * s;
         let body = (self.neck - self.rump).normalize_or(head);
 
         let limit = MAX_BEND + (CURLED_BEND - MAX_BEND) * self.curl;
@@ -378,7 +374,7 @@ impl Pet {
         }
         bend *= 1.0 - into_wheel;
         let body = Vec2::from_angle(-bend).rotate(head);
-        self.rump = self.neck - body * BODY_LENGTH * s;
+        self.rump = self.neck - body * self.build.trunk * s;
     }
 
     fn update_tail(&mut self, dt: f32) {
@@ -400,13 +396,13 @@ impl Pet {
             if self.curl > 0.0 {
                 // Wrap around the sleeping body, continuing the way it bends.
                 along = Vec2::from_angle(-self.curl_side * 0.38).rotate(along);
-                let wrapped = self.tail[i - 1] + along * TAIL_SEGMENT * s;
+                let wrapped = self.tail[i - 1] + along * self.build.tail_segment * s;
                 next = next.lerp(wrapped, self.curl * ease(5.0, dt));
             }
             let link = (next - self.tail[i - 1]).normalize_or(previous);
             let turn = previous.angle_to(link).clamp(-TAIL_BEND, TAIL_BEND);
             previous = Vec2::from_angle(turn).rotate(previous);
-            self.tail[i] = self.tail[i - 1] + previous * TAIL_SEGMENT * s;
+            self.tail[i] = self.tail[i - 1] + previous * self.build.tail_segment * s;
         }
     }
 
@@ -454,9 +450,16 @@ impl Pet {
         }
     }
 
-    /// [`Pet::reach`] for this pet.
-    pub fn reach_now(&self) -> f32 {
-        Self::reach(&self.settings)
+    /// The radius around the nose, in logical pixels, that a drawing must cover.
+    pub fn reach(&self) -> f32 {
+        let Build {
+            head,
+            trunk,
+            tail_segment,
+            ..
+        } = self.build;
+        let chain = head + trunk + tail_segment * TAIL_JOINTS as f32;
+        (chain + 8.0) * self.settings.size
     }
 
     /// The tip of the nose on the screen.
@@ -479,6 +482,10 @@ impl Pet {
 
     pub(crate) fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    pub(crate) fn build(&self) -> &Build {
+        &self.build
     }
 
     /// Everything the renderer needs that is not a position.

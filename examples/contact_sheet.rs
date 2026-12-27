@@ -34,7 +34,7 @@ fn after(seconds: f32, path: impl Fn(f32) -> Vec2, events: &[(f32, Event)]) -> P
 
 /// The picture of the pet without the empty space around it.
 fn cut_out(pet: &Pet, coat: &str) -> Pixmap {
-    let reach = pet.reach_now();
+    let reach = pet.reach();
     let side = (2.0 * reach * SCALE) as u32;
     let mut picture = Pixmap::new(side, side).unwrap();
     let origin = pet.tip() - Vec2::splat(reach);
