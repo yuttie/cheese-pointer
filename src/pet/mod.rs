@@ -57,6 +57,8 @@ const CHEESE_START: f32 = 34.0;
 pub(crate) const WHEEL_RADIUS: f32 = 33.0;
 
 const DRAG_THRESHOLD: f32 = 6.0;
+/// How long it takes to get the cheese out, and to eat it up, in seconds.
+const BITE: f32 = 0.25;
 
 /// How long it takes to poke at something with the nose, in seconds.
 const POKE: f32 = 0.48;
@@ -192,6 +194,8 @@ pub struct Pet {
 
     held_from: Option<Vec2>,
     carrying: bool,
+    /// 0 is an empty mouth, 1 is a whole piece of cheese in it.
+    bite: f32,
     particles: Vec<Particle>,
 }
 
@@ -246,6 +250,7 @@ impl Pet {
             wheel_heading: Vec2::from_angle(WHEEL_YAW),
             held_from: None,
             carrying: false,
+            bite: 0.0,
             particles: Vec::new(),
         }
     }
@@ -292,6 +297,8 @@ impl Pet {
         {
             self.carrying = true;
         }
+        let change = if self.carrying { dt } else { -dt } / BITE;
+        self.bite = (self.bite + change).clamp(0.0, 1.0);
 
         self.update_wheel(dt);
         self.update_gait(moved, dt);
@@ -627,6 +634,7 @@ impl Pet {
             || (self.cheese().is_some() && self.cursor_moved > 0.0)
             || self.gait.going > 0.02
             || self.groom > 0.0
+            || self.bite != f32::from(self.carrying)
             || self.poke
                 + self.lash
                 + self.chomp
@@ -714,7 +722,7 @@ impl Pet {
             groom: smooth(self.groom),
             eyes_shut: asleep || (self.clock % 3.7) < 0.12,
             ears_back: (self.speed / 1800.0).min(1.0),
-            carrying: self.carrying,
+            bite: smooth(self.bite),
             wheel: self.wheel,
             wheel_angle: self.wheel_angle,
         }
@@ -747,7 +755,8 @@ pub(crate) struct Pose {
     pub groom: f32,
     pub eyes_shut: bool,
     pub ears_back: f32,
-    pub carrying: bool,
+    /// See [`Pet::bite`].
+    pub bite: f32,
     pub wheel: f32,
     pub wheel_angle: f32,
 }

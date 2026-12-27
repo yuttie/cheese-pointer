@@ -14,7 +14,7 @@ mod sculpt;
 mod wheel;
 
 use crate::camera::project;
-use crate::pet::{ParticleKind, Pet};
+use crate::pet::{ParticleKind, Pet, smooth};
 use canvas::Canvas;
 use glam::{Vec2, Vec3};
 use std::str::FromStr;
@@ -191,6 +191,8 @@ fn particles(canvas: &mut Canvas, pet: &Pet, edges: &Edges) {
         }
         match particle.kind {
             ParticleKind::Crumb => {
+                // They would hide the cheese that is being eaten otherwise.
+                let r = r * smooth(4.0 * particle.progress());
                 canvas.dot(at, r + 0.7, fade(CHEESE_EDGE, alpha));
                 canvas.dot(at, r, fade(CHEESE, alpha));
             },

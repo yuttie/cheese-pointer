@@ -114,6 +114,26 @@ fn only_a_drag_makes_it_carry_cheese() {
 }
 
 #[test]
+fn the_cheese_comes_and_goes_gradually() {
+    let mut pet = pet(Role::Pointer);
+    let there = Vec2::new(530.0, 500.0);
+    let bite = |pet: &Pet| pet.pose().bite;
+    pet.update(FRAME, there, &[Event::Press(Button::Left)]);
+    run(&mut pet, BITE / 2.0, there + Vec2::X * 20.0);
+    assert!((0.2..0.8).contains(&bite(&pet)));
+    run(&mut pet, BITE, there + Vec2::X * 20.0);
+    assert_eq!(bite(&pet), 1.0);
+
+    let release = [Event::Release(Button::Left)];
+    pet.update(FRAME, there + Vec2::X * 20.0, &release);
+    run(&mut pet, BITE / 2.0, there + Vec2::X * 20.0);
+    assert!((0.2..0.8).contains(&bite(&pet)));
+    assert_eq!(pet.frame_budget(), None);
+    run(&mut pet, BITE, there + Vec2::X * 20.0);
+    assert_eq!(bite(&pet), 0.0);
+}
+
+#[test]
 fn a_companion_runs_up_to_the_cursor_and_stops_short() {
     let mut pet = pet(Role::Companion);
     let cursor = Vec2::new(1500.0, 200.0);

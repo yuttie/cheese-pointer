@@ -54,6 +54,8 @@ const JAW: [(Vec3, f32); 2] = [
     (Vec3::new(4.6, 2.0, -1.8), 3.3),
     (Vec3::new(11.0, 1.2, -2.5), 1.75),
 ];
+/// The cheese that it carries, as seen from above: ahead and to the side.
+const CARRIED: [(f32, f32); 4] = [(8.8, -5.9), (8.8, 5.6), (14.0, 4.2), (14.0, -2.6)];
 const EYE_AT: Vec3 = Vec3::new(8.3, 3.2, 1.2);
 const EYE_RADIUS: f32 = 1.7;
 const EAR_ROOT: Vec3 = Vec3::new(2.8, 3.8, 4.1);
@@ -450,6 +452,10 @@ impl Model {
             marks.extend((self.hind_leg_at(pose, side)).map(|at| ("hind leg", at)));
         }
         marks.extend(self.tail.map(|at| ("tail", at)));
+        for (ahead, side) in CARRIED {
+            let corner = Vec3::new(ahead, side, -7.2);
+            marks.push(("cheese", self.on_cheese(corner, pose.bite)));
+        }
         for (_, at) in &mut marks {
             *at -= self.nose;
         }
@@ -476,8 +482,8 @@ impl Model {
             self.front_leg(&mut sculpt, &palette, pose, side);
             self.hind_leg(&mut sculpt, &palette, pose, side);
         }
-        if pose.carrying {
-            self.cheese(&mut sculpt);
+        if pose.bite > 0.0 {
+            self.cheese(&mut sculpt, pose.bite);
         }
 
         self.shadow(canvas, &sculpt, pose);
@@ -944,7 +950,14 @@ impl Model {
         }
     }
 
-    fn cheese(&self, sculpt: &mut Sculpt) {
+    /// A point of the cheese in its mouth, given like those of the head. It comes
+    /// out of the mouth and goes back there, where the head hides it.
+    fn on_cheese(&self, point: Vec3, size: f32) -> Vec3 {
+        const MOUTH: Vec3 = Vec3::new(11.0, 0.0, -2.8);
+        self.on_head(MOUTH.lerp(point, size))
+    }
+
+    fn cheese(&self, sculpt: &mut Sculpt, size: f32) {
         let edge = plain(CHEESE_EDGE);
         let flesh = Flesh {
             id: FOOD,
@@ -953,8 +966,9 @@ impl Model {
         };
         // Held crosswise in the mouth, below the nose and not ahead of it. The
         // nose is what the user points with, so it has to stay in sight.
-        let outline = [(8.8, -5.9), (8.8, 5.6), (14.0, 4.2), (14.0, -2.6)];
-        let place = |(ahead, side): (f32, f32), up: f32| self.on_head(Vec3::new(ahead, side, up));
+        let outline = CARRIED;
+        let place =
+            |(ahead, side): (f32, f32), up: f32| self.on_cheese(Vec3::new(ahead, side, up), size);
         let (low, high) = (-7.2, -3.4);
         let mut face = |corners: [Vec3; 4], light: f32| {
             let color = mix(edge, plain(CHEESE), light);
@@ -977,7 +991,7 @@ impl Model {
         }
         for up in [low, high] {
             let corners: [Ball; 5] =
-                std::array::from_fn(|i| ball(place(outline[i % 4], up), 0.3, plain(CHEESE)));
+                std::array::from_fn(|i| ball(place(outline[i % 4], up), 0.3 * size, plain(CHEESE)));
             sculpt.limb(&corners, flesh);
         }
         for (ahead, side, up, r) in [
@@ -989,7 +1003,7 @@ impl Model {
             (11.0, 5.1, -5.2, 1.0),
             (11.0, -4.6, -5.2, 1.0),
         ] {
-            let hole = ball(place((ahead, side), up), r * self.head_scale, edge);
+            let hole = ball(place((ahead, side), up), r * size * self.head_scale, edge);
             sculpt.tint(Tint {
                 from: hole,
                 to: hole,
