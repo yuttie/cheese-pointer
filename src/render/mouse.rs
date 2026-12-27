@@ -13,7 +13,7 @@ use super::wheel::Wheel;
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project, seen_at};
 use crate::pet::lash::{Footing, STRIKE, hop};
-use crate::pet::{Build, Pet, Pose, TAIL_JOINTS};
+use crate::pet::{Build, POKED, Pet, Pose, TAIL_JOINTS};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
@@ -85,17 +85,16 @@ struct Poke {
     nod: f32,
 }
 
-/// The mouse has struck when this much of the poke is over.
-const POKED: f32 = 0.33;
-
 impl Poke {
-    fn at(progress: f32) -> Self {
+    /// `before` is how much of another poke was over when this one began.
+    fn at(progress: f32, before: f32) -> Self {
         const REST: Poke = poke(0.0, 0.0, 0.0);
         /// It draws back to gather momentum ...
         const BACK: Poke = poke(-10.0, 2.0, 0.3);
         /// ... and thrusts its nose at the hot spot.
         const HIT: Poke = poke(1.5, -0.5, -0.45);
         let (from, to, t) = match progress {
+            t @ ..0.2 if before < 1.0 => (Self::at(before, 1.0), BACK, smooth(t / 0.2)),
             t @ ..0.2 => (REST, BACK, smooth(t / 0.2)),
             // It gets faster and faster until it hits.
             t @ ..POKED => (BACK, HIT, ((t - 0.2) / (POKED - 0.2)).powi(2)),
@@ -334,7 +333,7 @@ impl Model {
             spine: Spine { head, body },
             tail,
             in_wheel: pose.wheel,
-            poke: Poke::at(1.0),
+            poke: poke(0.0, 0.0, 0.0),
             lean: Vec3::ZERO,
             hop: hop_height * hop(pose.lash),
             forefeet: pose.forefeet.map(foot),
@@ -361,7 +360,7 @@ impl Model {
         model.tail = lash(model.tail, target, out, arc, pose.lash);
         let neck = model.on_head(Vec3::ZERO);
         let (poked, dodged) = (
-            Poke::at(pose.poke),
+            Poke::at(pose.poke, pose.poke_before),
             Poke::dodge(pose.lash, pose.lash_side == 0.0),
         );
         model.poke = poke(
@@ -972,7 +971,11 @@ impl Model {
 
     /// A ring spreads from where the nose has hit.
     fn hit(&self, canvas: &mut Canvas, pose: &Pose) {
-        for (progress, strike) in [(pose.poke, POKED), (pose.lash, STRIKE)] {
+        for (progress, strike) in [
+            (pose.poke_before + pose.poke, POKED),
+            (pose.poke, POKED),
+            (pose.lash, STRIKE),
+        ] {
             let t = (progress - strike) / (1.0 - strike);
             if !(0.0..1.0).contains(&t) {
                 continue;

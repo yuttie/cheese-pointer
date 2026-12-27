@@ -60,6 +60,10 @@ const DRAG_THRESHOLD: f32 = 6.0;
 
 /// How long it takes to poke at something with the nose, in seconds.
 const POKE: f32 = 0.48;
+/// The nose has struck when this much of it is over.
+pub(crate) const POKED: f32 = 0.33;
+/// When it may draw back for the next one.
+const POKE_AGAIN: f32 = 0.42;
 
 /// How long the wheel stays after the last scroll event. Hyprland reports
 /// scrolling at most every 0.3 s by default, so this has to bridge that.
@@ -169,6 +173,11 @@ pub struct Pet {
     startle: f32,
     next_z: f32,
 
+    /// How much of the poke before this one was over when this one began.
+    poke_before: f32,
+    /// Whether it has been asked to do so once more.
+    poke_again: bool,
+
     /// Which side the tail comes from, as a factor. 0 is over the back.
     lash_side: f32,
     /// Whether it has been asked to do so once more.
@@ -221,6 +230,8 @@ impl Pet {
             curl_side: 1.0,
             groom: 0.0,
             poke: 0.0,
+            poke_before: 1.0,
+            poke_again: false,
             lash: 0.0,
             lash_side: 0.0,
             lash_again: false,
@@ -286,6 +297,11 @@ impl Pet {
         self.update_gait(moved, dt);
         self.update_curl(dt);
         self.update_groom(dt);
+        if self.poke_again && self.poke_progress() >= POKE_AGAIN {
+            self.poke_again = false;
+            self.poke_before = self.poke_progress();
+            self.poke = POKE;
+        }
         self.update_lash(dt);
         self.follow_nose(old_nose, dt);
         self.update_particles(dt);
@@ -329,7 +345,8 @@ impl Pet {
     fn react(&mut self, event: Event) {
         match event {
             Event::Press(Button::Left) => {
-                self.poke = POKE;
+                // It does not start again before it has struck.
+                self.poke_again = true;
                 self.held_from = Some(self.nose);
             },
             Event::Release(Button::Left) => {
@@ -410,6 +427,10 @@ impl Pet {
     /// The signed angle from the direction of the body to that of the head.
     fn bend(&self) -> f32 {
         (self.neck - self.rump).angle_to(self.nose - self.neck)
+    }
+
+    fn poke_progress(&self) -> f32 {
+        1.0 - self.poke / POKE
     }
 
     fn start_lash(&mut self) {
@@ -672,7 +693,8 @@ impl Pet {
             gait: self.gait,
 
             curl: self.curl,
-            poke: 1.0 - self.poke / POKE,
+            poke: self.poke_progress(),
+            poke_before: self.poke_before,
             lash: self.lash_progress(),
             lash_side: self.lash_side,
             thrown: self.thrown(),
@@ -699,6 +721,8 @@ pub(crate) struct Pose {
     pub curl: f32,
     /// Progress from 0 to 1, where it stays when there is nothing to poke.
     pub poke: f32,
+    /// How much of the one before was over when this one began.
+    pub poke_before: f32,
     /// The same for lashing the tail.
     pub lash: f32,
     pub lash_side: f32,
