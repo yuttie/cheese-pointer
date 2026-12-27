@@ -198,6 +198,27 @@ fn it_only_asks_for_every_frame_while_something_moves() {
 }
 
 #[test]
+fn whatever_interrupts_the_grooming_puts_the_forepaws_down_quickly() {
+    let here = Vec2::ZERO;
+    for event in [
+        Event::Press(Button::Left),
+        Event::Press(Button::Right),
+        Event::Press(Button::Middle),
+        Event::Scroll(1),
+    ] {
+        let mut pet = Pet::new(Settings::default(), here);
+        run(&mut pet, GROOM_START + 1.0, here);
+        assert_eq!(pet.pose().groom, 1.0);
+        pet.update(FRAME, here, &[event]);
+        if let Event::Press(button) = event {
+            pet.update(FRAME, here, &[Event::Release(button)]);
+        }
+        run(&mut pet, GROOM_DROP, here);
+        assert_eq!(pet.pose().groom, 0.0, "{event:?}");
+    }
+}
+
+#[test]
 fn grooming_is_a_smooth_motion() {
     let mut pet = pet(Role::Pointer);
     let here = Vec2::new(500.0, 500.0);

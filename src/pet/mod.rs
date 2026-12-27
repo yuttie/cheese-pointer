@@ -604,7 +604,7 @@ impl Pet {
     fn update_groom(&mut self, dt: f32) {
         let change = if self.mood() == Mood::Grooming {
             dt / GROOM_RAISE
-        } else if self.still_for > 0.0 {
+        } else if self.still_for > GROOM_START {
             -dt / GROOM_RAISE
         } else {
             -dt / GROOM_DROP
