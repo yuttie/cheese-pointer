@@ -14,11 +14,11 @@ const GAP: f32 = 2.5;
 const RUNGS: usize = 14;
 const SPOKES: usize = 5;
 
-const FRAME: Color = rgb(93, 173, 226);
-const FRAME_EDGE: Color = rgb(28, 66, 104);
-const RUNG: Color = rgb(214, 226, 236);
-const STAND: Color = rgb(236, 112, 99);
-const STAND_EDGE: Color = rgb(110, 34, 38);
+const FRAME: Color = rgb(245, 146, 58);
+const FRAME_EDGE: Color = rgb(122, 60, 16);
+const RUNG: Color = rgb(255, 233, 207);
+const STAND: Color = rgb(74, 168, 168);
+const STAND_EDGE: Color = rgb(22, 78, 82);
 
 pub struct Wheel {
     /// On the ground below the hub, looking the way the mouse runs.
