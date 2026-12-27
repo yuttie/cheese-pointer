@@ -7,3 +7,4 @@ publish = false
 
 [dependencies]
 glam = "0.30"
+tiny-skia = "0.12"

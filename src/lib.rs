@@ -3,3 +3,4 @@
 //! platform backend can drive the same animal.
 
 pub mod pet;
+pub mod render;
