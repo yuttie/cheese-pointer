@@ -81,6 +81,12 @@ impl<'a, 'b> Canvas<'a, 'b> {
             r: c.r + OUTLINE,
             ..c
         });
+        self.soft(balls, color);
+    }
+
+    /// The same without an outline, for markings.
+    pub fn soft(&mut self, balls: &[Ball], color: Color) {
+        let circles: Vec<_> = balls.iter().map(Ball::circle).collect();
         // Paint ever smaller copies of the shape, ever closer to the light. The
         // shades follow the form, whatever it is, and need no clipping.
         let dark = mix(color, Color::from_rgba8(40, 24, 62, 255), 0.34);

@@ -64,8 +64,8 @@ fn the_body_trails_behind_the_direction_of_travel() {
     for i in 0..120 {
         pet.update(FRAME, Vec2::new(500.0 + i as f32 * 5.0, 500.0), &[]);
     }
-    assert!(pet.neck.x < pet.nose.x - 14.0);
-    assert!(pet.rump.x < pet.neck.x - 24.0);
+    assert!(pet.neck.x < pet.nose.x - 0.95 * HEAD_LENGTH);
+    assert!(pet.rump.x < pet.neck.x - 0.95 * BODY_LENGTH);
 }
 
 #[test]

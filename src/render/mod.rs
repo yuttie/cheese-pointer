@@ -22,9 +22,9 @@ use tiny_skia::{Color, PixmapMut, Transform};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Coat {
     fur: Color,
+    muzzle: Color,
     outline: Color,
     skin: Color,
-    eye: Color,
 }
 
 impl Coat {
@@ -38,16 +38,11 @@ impl Coat {
         } else {
             mix(fur, Color::WHITE, 0.62)
         };
-        let eye = if light > 0.35 {
-            rgb(30, 22, 30)
-        } else {
-            rgb(250, 240, 225)
-        };
         Self {
             fur,
+            muzzle: mix(fur, Color::WHITE, 0.6),
             outline,
             skin: rgb(244, 168, 176),
-            eye,
         }
     }
 }
@@ -83,6 +78,8 @@ impl FromStr for Coat {
 
 const CHEESE: Color = rgb(255, 205, 74);
 const CHEESE_EDGE: Color = rgb(150, 96, 20);
+const BLUSH: Color = rgb(255, 138, 150);
+const EYE: Color = rgb(30, 22, 30);
 const DUST: Color = rgb(214, 204, 190);
 const INK: Color = rgb(52, 44, 66);
 

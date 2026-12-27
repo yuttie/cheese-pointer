@@ -2,14 +2,13 @@
 
 use super::solid::{Ball, Canvas, OUTLINE, disc, finish, radii};
 use super::wheel::Wheel;
-use super::{CHEESE, CHEESE_EDGE, Coat, Facing, INK, fade, mix, rgb};
+use super::{BLUSH, CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, mix, rgb};
 use crate::camera::{TO_VIEWER, nearness, project};
 use crate::pet::{Pet, Pose, TAIL_JOINTS};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
 
-const NOSE_HEIGHT: f32 = 5.4;
 const NECK: f32 = 15.0;
 
 pub struct Model {
@@ -54,7 +53,7 @@ impl Model {
             in_wheel: pose.wheel,
             squat: 1.0 - 0.14 * pose.curl,
         };
-        model.nose = model.at_head(0.0, 0.0, NOSE_HEIGHT);
+        model.nose = model.at_head(0.0, 0.0, model.nose_height());
         model
     }
 
@@ -123,8 +122,8 @@ impl Model {
         let drop = Vec3::Z * -9.0 * (pose.startle * PI).sin().max(0.0);
         for (grow, strength) in [(3.0, 0.08), (0.0, 0.12)] {
             for (center, long, wide) in [
-                (self.at_body(11.0, 0.0, 0.0), 19.0, 10.5),
-                (self.at_head(10.0, 0.0, 0.0), 10.0, 7.5),
+                (self.at_body(9.0, 0.0, 0.0), 14.0, 10.0),
+                (self.at_head(12.0, 0.0, 0.0), 10.0, 9.0),
             ] {
                 let center = center.with_z(0.0) + drop + Vec3::new(2.5, 1.5, 0.0);
                 let forward = self.body.direction(long + grow, 0.0).extend(0.0);
@@ -140,7 +139,6 @@ impl Model {
         let bounce = 0.7 * (pose.gait * 2.0).sin() * pose.stride;
         let balls = [
             self.shoulders(),
-            Ball::new(self.at_body(9.0, 0.0, 7.8 + bounce), 8.0 + breath),
             Ball {
                 at: self.hips().at + Vec3::Z * bounce,
                 r: self.hips().r + breath,
@@ -151,17 +149,27 @@ impl Model {
 
     /// Low, so that the head can be seen over them from behind.
     fn shoulders(&self) -> Ball {
-        Ball::new(self.at_body(2.0, 0.0, 6.4), 6.0)
+        Ball::new(self.at_body(2.0, 0.0, 6.6), 6.6)
     }
 
     fn hips(&self) -> Ball {
-        Ball::new(self.at_body(17.0, 0.0, 9.2), 9.4)
+        Ball::new(self.at_body(12.0, 0.0, 8.6), 8.8)
     }
 
-    /// Far enough back that the nose sticks out behind it even when the mouse
-    /// runs straight away from the viewer.
+    /// How far the mouse looks away from the viewer, from 0 to 1.
+    fn away(&self) -> f32 {
+        (-self.head.forward.y).max(0.0)
+    }
+
+    /// As large as the rest of the body, and close to the nose, for a baby's
+    /// proportions. When the mouse runs away from the viewer, the head moves
+    /// back and the nose up, so that the nose sticks out behind it even then.
     fn skull(&self) -> Ball {
-        Ball::new(self.at_head(14.6, 0.0, 8.4), 6.9)
+        Ball::new(self.at_head(12.8 + 4.0 * self.away(), 0.0, 9.2), 9.6)
+    }
+
+    fn nose_height(&self) -> f32 {
+        7.4 + 2.0 * self.away()
     }
 
     fn face(&self, canvas: &mut Canvas, coat: &Coat, pose: &Pose) {
@@ -170,8 +178,8 @@ impl Model {
         let sniff = 0.35 * (pose.clock * 11.0).sin() * (1.0 - pose.curl);
         let skull = self.skull();
         let skull = Ball::new(skull.at, skull.r * bite);
-        let muzzle = Ball::new(self.at_head(5.6, 0.0, 5.4), 3.0 * bite);
-        let nose = Ball::new(self.at_head(1.5, 0.0, NOSE_HEIGHT), 1.6);
+        let muzzle = Ball::new(self.at_head(4.8 + 2.6 * self.away(), 0.0, 6.6), 3.6 * bite);
+        let nose = Ball::new(self.at_head(1.5, 0.0, self.nose_height()), 1.7);
 
         // The nose sticks out in front, so it is the first or the last to draw.
         let towards_viewer = self.head.forward.y > -0.25;
@@ -184,7 +192,9 @@ impl Model {
             }
         }
         canvas.solid(&[skull, muzzle], coat.fur, coat.outline);
+        canvas.soft(&[muzzle], coat.muzzle);
         for side in [-1.0, 1.0] {
+            self.cheek(canvas, &skull, side);
             self.eye(canvas, coat, pose, &skull, side);
             if self.head.direction(0.0, side).y >= 0.0 {
                 self.whiskers(canvas, coat, side, sniff);
@@ -196,31 +206,71 @@ impl Model {
     }
 
     fn whiskers(&self, canvas: &mut Canvas, coat: &Coat, side: f32, sniff: f32) {
-        let root = project(self.at_head(4.0, side * 2.4, 5.0));
-        for (behind, out, up) in [(1.5, 8.6, 7.4), (4.0, 9.6, 5.2), (6.5, 9.2, 3.2)] {
+        let root = project(self.at_head(4.6, side * 3.0, 6.2));
+        for (behind, out, up) in [(3.4, 8.6, 7.4), (4.8, 8.8, 5.0)] {
             let end = project(self.at_head(behind + sniff, side * out, up + sniff));
             canvas.line(&[root, end], 0.55, fade(coat.outline, 0.7));
         }
     }
 
     fn eye(&self, canvas: &mut Canvas, coat: &Coat, pose: &Pose, skull: &Ball, side: f32) {
-        let outward = (self.head.direction(0.62, side * 0.68).extend(0.42)).normalize();
-        if outward.dot(TO_VIEWER) < 0.08 {
+        // Low and far apart, but turned up a little to be seen from behind.
+        let up = 0.34 + 0.2 * self.away();
+        let Some((center, along, up)) = self.on_skull(skull, Vec3::new(0.62, side * 0.72, up))
+        else {
             return;
-        }
-        let center = skull.at + outward * skull.r * 0.97;
-        let along = Vec3::Z.cross(outward).normalize();
-        let up = outward.cross(along);
+        };
         if pose.eyes_shut {
-            let lid = [(-1.7, 0.5), (-0.7, -0.5), (0.7, -0.5), (1.7, 0.5)];
+            let lid = [
+                (-2.3, 0.6),
+                (-1.2, -0.5),
+                (0.0, -0.9),
+                (1.2, -0.5),
+                (2.3, 0.6),
+            ];
             let lid = lid.map(|(x, y)| project(center + along * x + up * y));
-            canvas.line(&lid, 1.0, coat.eye);
+            canvas.line(&lid, 1.1, coat.outline);
             return;
         }
-        let r = 1.75 * (1.0 + 0.4 * pose.startle);
-        canvas.fill(&disc(center, along * r, up * r * 1.12), coat.eye);
-        let glint = project(center) + Vec2::new(-0.5, -0.6);
-        canvas.dot(glint, 0.55, Color::WHITE);
+        let r = 2.3 * (1.0 + 0.3 * pose.startle);
+        for (grow, color) in [(0.5, coat.outline), (0.0, EYE)] {
+            let ball = disc(center, along * (r + grow), up * (r * 1.25 + grow));
+            canvas.fill(&ball, color);
+        }
+        let grown = along.length();
+        let mut glint = |x: f32, y: f32, r: f32, alpha: f32| {
+            let at = project(center) + Vec2::new(x, y) * grown;
+            canvas.dot(at, r * grown, fade(Color::WHITE, alpha));
+        };
+        glint(-0.7, -0.95, 0.95, 1.0);
+        glint(0.75, 0.95, 0.45, 0.8);
+    }
+
+    fn cheek(&self, canvas: &mut Canvas, skull: &Ball, side: f32) {
+        if let Some((center, along, up)) = self.on_skull(skull, Vec3::new(0.58, side * 0.86, -0.24))
+        {
+            let blush = disc(center, along * 2.3, up * 1.6);
+            canvas.fill(&blush, fade(BLUSH, 0.7));
+        }
+    }
+
+    /// A place on the head, given by its direction from the middle: ahead, to
+    /// the side and up. Comes with the directions along and up the surface
+    /// there, each 1 long or less, or not at all if it is out of sight.
+    fn on_skull(&self, skull: &Ball, direction: Vec3) -> Option<(Vec3, Vec3, Vec3)> {
+        let ground = self.head.direction(direction.x, direction.y);
+        let outward = ground.extend(direction.z).normalize();
+        let seen = outward.dot(TO_VIEWER);
+        if seen <= 0.0 {
+            return None;
+        }
+        // Cheat like a cartoon: turn what is there to the viewer instead of
+        // squashing it near the edge of the head, and let it grow into view.
+        let normal = (outward + TO_VIEWER * 0.8).normalize();
+        let along = Vec3::Z.cross(normal).normalize();
+        let at = skull.at + outward * skull.r * 0.87;
+        let grown = (seen / 0.2).min(1.0);
+        Some((at, along * grown, normal.cross(along) * grown))
     }
 
     fn ear(&self, side: f32, pose: &Pose) -> Ear {
@@ -236,7 +286,11 @@ impl Model {
             normal = (normal + TO_VIEWER * (0.4 * seen.signum() - seen)).normalize();
         }
         Ear {
-            at: self.at_head(17.0 + 2.0 * fold, side * 7.0, 15.4 - 3.0 * fold),
+            at: self.at_head(
+                17.4 + 5.0 * self.away() + 1.6 * fold,
+                side * 8.0,
+                19.2 - 3.0 * fold,
+            ),
             normal,
         }
     }
@@ -253,26 +307,26 @@ impl Model {
         let front = if pose.grooming {
             let rub = 1.5 * (pose.clock * 15.0 + side).sin();
             [
-                Ball::new(self.at_head(7.0, side * 4.4, 3.6), 1.7),
-                Ball::new(self.at_head(3.4 + rub, side * 2.9, 5.6 + rub * 0.5), 1.9),
+                Ball::new(self.at_head(6.0, side * 5.0, 3.0), 1.9),
+                Ball::new(self.at_head(3.6 + rub, side * 3.4, 5.2 + rub * 0.5), 2.1),
             ]
         } else {
             let tuck = 2.0 * pose.curl;
             [
                 Ball::new(
-                    self.at_body(1.0 - swing, side * (5.6 - tuck), 1.8 + lift),
-                    1.7,
+                    self.at_body(1.5 - swing, side * (5.4 - tuck), 2.0 + lift),
+                    2.0,
                 ),
                 Ball::new(
-                    self.at_body(-2.4 - swing, side * (6.0 - tuck), 1.5 + lift),
-                    1.6,
+                    self.at_body(-0.2 - swing, side * (5.6 - tuck), 1.9 + lift),
+                    1.9,
                 ),
             ]
         };
         let (swing, lift) = step(hind);
         let hind = [
-            Ball::new(self.at_body(18.5 - swing, side * 8.2, 1.9 + lift), 1.9),
-            Ball::new(self.at_body(13.0 - swing, side * 8.8, 1.6 + lift), 1.8),
+            Ball::new(self.at_body(13.0 - swing, side * 6.8, 2.2 + lift), 2.2),
+            Ball::new(self.at_body(9.6 - swing, side * 7.4, 2.0 + lift), 2.1),
         ];
         [front, hind]
     }
@@ -287,7 +341,7 @@ impl Model {
     fn draw_tail(&self, canvas: &mut Canvas, coat: &Coat) {
         let joints = self.tail.map(project);
         let last = TAIL_JOINTS - 1;
-        let width = |i: usize| 3.3 - 1.9 * i as f32 / last as f32;
+        let width = |i: usize| 2.7 - 1.2 * i as f32 / last as f32;
         // Curve from the middle of one segment to the middle of the next, with
         // the joint between them as the control point. One layer after the
         // other, all the way, so that the pieces do not show.
@@ -348,7 +402,7 @@ impl Model {
     fn squeak(&self, canvas: &mut Canvas, pose: &Pose) {
         let tip = project(self.nose);
         let forward =
-            (tip - project(self.at_head(8.0, 0.0, NOSE_HEIGHT))).normalize_or(Vec2::NEG_Y);
+            (tip - project(self.at_head(8.0, 0.0, self.nose_height()))).normalize_or(Vec2::NEG_Y);
         for angle in [-0.7, 0.0, 0.7] {
             let direction = Vec2::from_angle(angle).rotate(forward);
             let ray = [
@@ -387,17 +441,17 @@ impl Ear {
         };
         // Two discs, one behind the other, make up its thickness.
         for off in [-0.8, 0.8] {
-            canvas.stroke(&ring(5.4, off), 2.0 * OUTLINE, coat.outline);
+            canvas.stroke(&ring(6.6, off), 2.0 * OUTLINE, coat.outline);
         }
         let hollow_side = self.normal.dot(TO_VIEWER) > 0.0;
         let front = if hollow_side { 0.8 } else { -0.8 };
-        canvas.fill(&ring(5.4, -front), mix(coat.fur, INK, 0.25));
-        canvas.fill(&ring(5.4, front), mix(coat.fur, Color::WHITE, 0.12));
+        canvas.fill(&ring(6.6, -front), mix(coat.fur, INK, 0.25));
+        canvas.fill(&ring(6.6, front), mix(coat.fur, Color::WHITE, 0.12));
         if hollow_side {
-            canvas.fill(&ring(3.8, front), mix(coat.skin, INK, 0.16));
-            canvas.fill(&ring(3.0, front), coat.skin);
+            canvas.fill(&ring(4.7, front), mix(coat.skin, INK, 0.1));
+            canvas.fill(&ring(4.0, front), coat.skin);
         } else {
-            canvas.fill(&ring(3.6, front), mix(coat.fur, Color::WHITE, 0.3));
+            canvas.fill(&ring(4.4, front), mix(coat.fur, Color::WHITE, 0.3));
         }
     }
 }

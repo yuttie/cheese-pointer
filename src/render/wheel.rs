@@ -12,7 +12,7 @@ const HALF_WIDTH: f32 = 11.0;
 /// Between the wheel and the ground.
 const GAP: f32 = 2.5;
 /// How far the wheel's middle is behind the tip of the nose.
-const BEHIND_NOSE: f32 = 21.0;
+const BEHIND_NOSE: f32 = 19.0;
 const RUNGS: usize = 14;
 const SPOKES: usize = 5;
 
