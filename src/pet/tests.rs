@@ -170,3 +170,26 @@ fn it_leaves_the_wheel_when_the_pointer_moves_on() {
     }
     assert!(pet.wheel() < 0.1);
 }
+
+#[test]
+fn the_tail_trails_calmly() {
+    let mut pet = pet(Role::Pointer);
+    let tip = |pet: &Pet| pet.tail[TAIL_JOINTS - 1];
+    let mut cursor = Vec2::new(500.0, 500.0);
+    for i in 0..240 {
+        cursor.x += 7.0;
+        pet.update(FRAME, cursor, &[]);
+        let aside = (tip(&pet).y - pet.nose.y).abs();
+        assert!(i < 120 || aside < 0.5, "it swings {aside} aside");
+    }
+    let mut travelled = 0.0;
+    for _ in 0..180 {
+        let before = tip(&pet);
+        pet.update(FRAME, cursor, &[]);
+        travelled += before.distance(tip(&pet));
+    }
+    assert!(
+        travelled < 3.0,
+        "it moves by {travelled} while the mouse rests"
+    );
+}

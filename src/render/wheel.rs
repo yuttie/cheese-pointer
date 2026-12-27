@@ -58,7 +58,7 @@ impl Wheel {
     /// The `i`th joint of the tail when it swings up along the wheel's inside.
     pub fn tail_joint(&self, i: usize, clock: f32) -> Vec3 {
         let i = i as f32;
-        let r = WHEEL_RADIUS - 5.0 - 2.0 * (clock * 13.0 - i * 0.8).sin() * (i / 10.0);
+        let r = WHEEL_RADIUS - 5.0 - 0.5 * (clock * 6.0 - i * 0.4).sin() * (i / 10.0);
         let (sin, cos) = (0.72 + i * 0.12).sin_cos();
         self.base.point(-r * sin, 0.0, GAP + WHEEL_RADIUS - r * cos)
     }

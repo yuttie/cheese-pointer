@@ -137,7 +137,11 @@ impl Model {
         let wheel = Wheel::new(head, pose.wheel_angle, pose.wheel);
         let tail = std::array::from_fn(|i| {
             let height = 0.9 + 2.5 * (1.0 - i as f32 / 4.0).max(0.0).powi(2);
-            let lying = place(pet.tail[i]).extend(height);
+            // A tail is never quite straight, but it keeps its shape.
+            let along = pet.tail[i.max(1)] - pet.tail[i.max(1) - 1];
+            let bow = 1.5 * (i as f32 / TAIL_JOINTS as f32 * 1.6 * PI).sin();
+            let lying = place(pet.tail[i]) + along.normalize_or_zero().perp() * bow;
+            let lying = lying.extend(height);
             lying.lerp(wheel.tail_joint(i, pose.clock), pose.wheel)
         });
         let mut model = Self {

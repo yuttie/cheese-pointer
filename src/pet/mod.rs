@@ -117,7 +117,6 @@ pub struct Pet {
     pub(crate) neck: Vec2,
     pub(crate) rump: Vec2,
     pub(crate) tail: [Vec2; TAIL_JOINTS],
-    tail_before: [Vec2; TAIL_JOINTS],
 
     speed: f32,
     gait: f32,
@@ -167,7 +166,6 @@ impl Pet {
             neck,
             rump,
             tail,
-            tail_before: tail,
             speed: 0.0,
             gait: 0.0,
             stride: 0.0,
@@ -387,21 +385,17 @@ impl Pet {
         let s = self.settings.size;
         let back = (self.rump - self.neck).normalize_or(Vec2::Y);
         let side = back.perp();
-        let drag = (-9.0 * dt).exp();
+        let resting = (1.0 - self.stride) * (1.0 - self.curl);
 
         self.tail[0] = self.rump + back * 2.0 * s;
         let mut along = back;
         let mut previous = back;
         for i in 1..TAIL_JOINTS {
             let t = i as f32 / (TAIL_JOINTS - 1) as f32;
-            let here = self.tail[i];
-            // A warped pointer must not turn into a whiplash.
-            let coast = ((here - self.tail_before[i]) * drag).clamp_length_max(14.0 * s);
-            self.tail_before[i] = here;
-
-            let wave = (self.clock * 9.0 - i as f32 * 0.75).sin() * self.stride * 26.0
-                + (self.clock * 1.7 - i as f32 * 0.35).sin() * 5.0 * t * (1.0 - self.curl);
-            let mut next = here + coast + side * wave * s * dt;
+            // It is limp and light: each joint stays where it lies until the one
+            // before pulls it along. Only at rest does the tip stir a little.
+            let stir = (self.clock * 1.3 - i as f32 * 0.35).sin() * 0.8 * t * t * resting;
+            let mut next = self.tail[i] + side * stir * s * dt;
 
             if self.curl > 0.0 {
                 // Wrap around the sleeping body, continuing the way it bends.
