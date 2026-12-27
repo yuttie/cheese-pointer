@@ -38,7 +38,6 @@ fn coats_are_parsed_by_name_and_by_hex() {
     }
 }
 
-/// Draws the pet with just enough room around it, the nose in the middle.
 #[test]
 fn every_wheel_has_a_stand_that_stands_out() {
     let names = [
@@ -58,6 +57,7 @@ fn every_wheel_has_a_stand_that_stands_out() {
     }
 }
 
+/// Draws the pet with just enough room around it, the nose in the middle.
 fn picture(pet: &Pet, scale: f32) -> Pixmap {
     let reach = pet.reach().ceil();
     let origin = pet.tip() - Vec2::splat(reach);
@@ -524,7 +524,7 @@ fn it_does_not_hit_its_own_head_with_its_tail() {
         lash(settings, 0, 1);
         lash(settings, 0, -1);
     }
-    assert!(worst.0 > 1.5, "{worst:?}");
+    assert!(worst.0 > 5.0, "{worst:?}");
 }
 
 #[test]
