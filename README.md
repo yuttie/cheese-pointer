@@ -51,6 +51,7 @@ On the command line (see `cheese-pointer --help`) or in
 ```toml
 size = 1.0         # 0.5 to 6
 head = 0.32        # its share of the length, 0.28 (grown up) to 0.45 (cartoon)
+plumpness = 0.5    # 0 (slim) to 1 (as round as a hamster)
 fur = "gray"       # gray, white, brown, black, cream or "#rrggbb"
 sleep_after = 20   # seconds
 follow = false     # true: keep the normal cursor, the mouse runs after it

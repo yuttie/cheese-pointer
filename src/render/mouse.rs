@@ -249,7 +249,7 @@ impl Model {
                 (
                     self.at(self.build.head + 0.55 * self.build.trunk, 0.0, 0.0),
                     0.62 * self.build.trunk,
-                    8.6 * self.build.girth,
+                    8.6 * self.build.girth * (1.0 + 0.8 * self.build.fat),
                 ),
                 (
                     self.at(0.65 * self.build.head, 0.0, 0.0),
@@ -272,16 +272,17 @@ impl Model {
         let spine = TRUNK.map(|(along, up, r)| {
             // Neither the neck nor the root of the tail moves by itself.
             let free = (along * PI).sin();
+            // Fat gathers around the belly and the hips. It rounds the back and
+            // lets the belly sag.
+            let fat = r * self.build.fat * (along.powf(1.3) * PI).sin().max(0.0).powf(0.8);
+            let up = (up + 0.6 * fat) * self.build.girth;
+            let r = (r + fat) * self.build.girth;
             let at = self.at(
                 self.build.head + along * self.build.trunk,
                 0.0,
-                up * self.build.girth + bounce * free,
+                up + bounce * free,
             );
-            ball(
-                at,
-                r * self.build.girth * (1.0 + breath * free),
-                palette.fur,
-            )
+            ball(at, r * (1.0 + breath * free), palette.fur)
         });
         sculpt.smooth_limb(&spine, palette.fur_flesh(2.0));
         let below = |along: f32| {
@@ -304,8 +305,9 @@ impl Model {
         let skull = SKULL.map(|piece| part(piece, palette.fur));
         sculpt.smooth_limb(&skull, palette.fur_flesh(1.5));
         let mirror = |p: Vec3, side: f32| Vec3::new(p.x, p.y * side, p.z);
+        let chubby = 1.0 + 0.3 * self.build.fat;
         for side in [-1.0, 1.0] {
-            let jaw = JAW.map(|(at, r)| part((mirror(at, side), r), palette.fur));
+            let jaw = JAW.map(|(at, r)| part((mirror(at, side), r * chubby), palette.fur));
             sculpt.limb(&jaw, palette.fur_flesh(1.5));
             let pad = part((mirror(JAW[1].0, side), JAW[1].1 + 0.9), palette.belly);
             sculpt.tint(Tint {
@@ -389,8 +391,16 @@ impl Model {
         let twitch = 0.12 * (pose.clock * 1.3 + side).sin().powi(9);
         // Ears fold back when running fast and when asleep.
         let fold = pose.ears_back.max(0.5 * pose.curl) - 0.3 * pose.startle + twitch;
+        // A fat neck pushes the ears ahead, or it would show through them when
+        // the mouse looks at the viewer.
+        let pushed = self.build.fat * (2.0 * self.head.forward.y).clamp(0.0, 1.0);
         let axis = self.head_direction(
-            Vec3::new(-0.3 - 0.7 * fold, side * 0.72, 0.72 - 0.35 * fold).normalize(),
+            Vec3::new(
+                -0.3 + 0.9 * pushed - 0.7 * fold,
+                side * 0.72,
+                0.72 - 0.35 * fold,
+            )
+            .normalize(),
         );
         // The hollow looks ahead and to the side.
         let open = self.head_direction(Vec3::new(0.85, side * 0.5, 0.1));
@@ -403,7 +413,11 @@ impl Model {
         let open = aside * (1.0 - shown * shown).sqrt() + TO_VIEWER * shown;
         let axis = (axis - open * axis.dot(open)).normalize();
         let across = axis.cross(open);
-        let root = self.on_head(Vec3::new(EAR_ROOT.x, EAR_ROOT.y * side, EAR_ROOT.z));
+        let root = self.on_head(Vec3::new(
+            EAR_ROOT.x + 2.5 * pushed,
+            EAR_ROOT.y * side,
+            EAR_ROOT.z,
+        ));
         let length = EAR_LENGTH * self.head_scale;
         let half_width = EAR_HALF_WIDTH * self.head_scale;
         let middle = root + axis * length * 0.46;
@@ -458,13 +472,16 @@ impl Model {
 
     fn front_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
         let girth = self.build.girth;
+        // Fat spreads the legs and thickens them where they join the trunk.
+        let apart = side * girth * (1.0 + 0.55 * self.build.fat);
+        let thick = girth * (1.0 + 0.6 * self.build.fat);
         // Diagonal pairs of legs move together, as in a trot.
         let (swing, lift) = Self::step(pose, if side > 0.0 { 0.0 } else { PI });
         let chest = self.build.head;
-        let shoulder = self.at(chest + 2.6 * girth, side * 3.4 * girth, 5.4 * girth);
+        let shoulder = self.at(chest + 2.6 * girth, 3.4 * apart, 5.4 * girth);
         let elbow = self.at(
             chest + 3.0 * girth - 0.4 * swing,
-            side * 4.8 * girth,
+            4.8 * apart,
             3.4 * girth + 0.3 * lift,
         );
         let (wrist, palm, ahead) = if pose.grooming {
@@ -476,22 +493,14 @@ impl Model {
             )
         } else {
             (
-                self.at(
-                    chest + 0.2 * girth - swing,
-                    side * 4.7 * girth,
-                    1.9 * girth + lift,
-                ),
-                self.at(
-                    chest - 1.4 * girth - swing,
-                    side * 4.8 * girth,
-                    1.2 * girth + lift,
-                ),
+                self.at(chest + 0.2 * girth - swing, 4.7 * apart, 1.9 * girth + lift),
+                self.at(chest - 1.4 * girth - swing, 4.8 * apart, 1.2 * girth + lift),
                 self.head.direction(1.0, side * 0.12).extend(0.0),
             )
         };
         let arm = [
-            ball(shoulder, 3.0 * girth, palette.fur),
-            ball(elbow, 2.1 * girth, palette.fur),
+            ball(shoulder, 3.0 * thick, palette.fur),
+            ball(elbow, 2.1 * thick, palette.fur),
             ball(wrist, 1.4 * girth, mix(palette.fur, palette.skin, 0.3)),
         ];
         sculpt.limb(&arm, palette.fur_flesh(1.6));
@@ -507,31 +516,34 @@ impl Model {
 
     fn hind_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
         let girth = self.build.girth;
+        // Fat spreads the legs and thickens them where they join the trunk.
+        let apart = side * girth * (1.0 + 0.55 * self.build.fat);
+        let thick = girth * (1.0 + 0.6 * self.build.fat);
         let (swing, lift) = Self::step(pose, if side > 0.0 { PI } else { 0.0 });
         let hips = self.build.head + 0.72 * self.build.trunk;
-        let hip = self.at(hips, side * 3.0 * girth, 6.6 * girth);
+        let hip = self.at(hips, 3.0 * apart, 6.6 * girth);
         let knee = self.at(
             hips - 3.6 * girth - 0.5 * swing,
-            side * 5.4 * girth,
+            5.4 * apart,
             4.6 * girth + 0.4 * lift,
         );
         let heel = self.at(
             hips + 0.6 * girth - swing,
-            side * 5.8 * girth,
+            5.8 * apart,
             1.5 * girth + 1.4 * lift,
         );
         let sole = self.at(
             hips - 4.2 * girth - swing,
-            side * 6.7 * girth,
+            6.7 * apart,
             1.1 * girth + 0.7 * lift,
         );
         let thigh = [
-            ball(hip, 5.0 * girth, palette.fur),
-            ball(knee, 3.3 * girth, palette.fur),
+            ball(hip, 5.0 * thick, palette.fur),
+            ball(knee, 3.3 * thick, palette.fur),
         ];
         sculpt.limb(&thigh, palette.fur_flesh(1.6));
         let shank = [
-            ball(knee, 2.5 * girth, palette.fur),
+            ball(knee, 2.5 * thick, palette.fur),
             ball(heel, 1.4 * girth, palette.fur),
         ];
         sculpt.limb(&shank, palette.fur_flesh(1.6));

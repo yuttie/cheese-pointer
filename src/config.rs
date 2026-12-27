@@ -11,7 +11,7 @@ use std::time::Duration;
 /// Turns your mouse pointer into an actual mouse.
 ///
 /// Options given here override ~/.config/cheese-pointer/config.toml, which accepts
-/// the same names: size, head, fur, sleep_after and follow.
+/// the same names: size, head, plumpness, fur, sleep_after and follow.
 #[derive(Parser, Debug, Default)]
 #[command(version)]
 pub struct Args {
@@ -23,6 +23,10 @@ pub struct Args {
     /// mouse to 0.45 like a cartoon; the bigger, the shorter the mouse
     #[arg(long, value_name = "SHARE")]
     head: Option<f32>,
+
+    /// From 0, slim, to 1, as round as a hamster
+    #[arg(long, value_name = "AMOUNT")]
+    plumpness: Option<f32>,
 
     /// gray, white, brown, black, cream or a colour such as "#c08040"
     #[arg(long, value_name = "COLOUR")]
@@ -46,6 +50,7 @@ pub struct Args {
 struct File {
     size: Option<f32>,
     head: Option<f32>,
+    plumpness: Option<f32>,
     fur: Option<String>,
     sleep_after: Option<f32>,
     follow: Option<bool>,
@@ -100,6 +105,13 @@ fn merge(args: Args, file: File) -> Result<Config> {
         );
         config.settings.head = head;
     }
+    if let Some(plumpness) = args.plumpness.or(file.plumpness) {
+        ensure!(
+            (0.0..=1.0).contains(&plumpness),
+            "plumpness must be between 0 and 1, not {plumpness}"
+        );
+        config.settings.plumpness = plumpness;
+    }
     if let Some(seconds) = args.sleep_after.or(file.sleep_after) {
         ensure!(
             (1.0..=86400.0).contains(&seconds),
@@ -122,13 +134,18 @@ mod tests {
 
     #[test]
     fn the_command_line_wins_over_the_file() {
-        let file = toml::from_str("size = 2\nfur = \"white\"\nfollow = true").unwrap();
+        let file =
+            toml::from_str("size = 2\nhead = 0.4\nplumpness = 1\nfur = \"white\"\nfollow = true")
+                .unwrap();
         let args = Args {
             size: Some(1.5),
+            plumpness: Some(0.0),
             ..Args::default()
         };
         let config = merge(args, file).unwrap();
         assert_eq!(config.settings.size, 1.5);
+        assert_eq!(config.settings.head, 0.4);
+        assert_eq!(config.settings.plumpness, 0.0);
         assert_eq!(config.coat, "white".parse().unwrap());
         assert_eq!(config.settings.role, Role::Companion);
     }
@@ -141,6 +158,8 @@ mod tests {
             "size = nan",
             "head = 0.2",
             "head = 0.5",
+            "plumpness = -0.1",
+            "plumpness = 1.1",
             "sleep_after = 0",
             "sleep_after = inf",
         ] {

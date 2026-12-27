@@ -83,6 +83,8 @@ pub struct Settings {
     pub size: f32,
     /// The head's share of the length without the tail.
     pub head: f32,
+    /// From 0.0, slim, to 1.0, as round as a hamster.
+    pub plumpness: f32,
     pub sleep_after: Duration,
     pub role: Role,
 }
@@ -92,6 +94,7 @@ impl Default for Settings {
         Self {
             size: 1.0,
             head: 0.32,
+            plumpness: 0.5,
             sleep_after: Duration::from_secs(20),
             role: Role::Pointer,
         }
@@ -150,7 +153,7 @@ pub struct Pet {
 impl Pet {
     pub fn new(settings: Settings, at: Vec2) -> Self {
         let s = settings.size;
-        let build = Build::new(settings.head);
+        let build = Build::new(settings.head, settings.plumpness);
         // Start out like an ordinary pointer: nose to the upper left.
         let back = Vec2::new(1.0, 1.2).normalize();
         let tip = at;

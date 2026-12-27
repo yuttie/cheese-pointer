@@ -6,10 +6,19 @@ use tiny_skia::Pixmap;
 const FRAME: Duration = Duration::from_micros(16_667);
 
 /// The usual build and the extremes that the program accepts.
-fn builds() -> [Settings; 3] {
-    [Settings::default().head, 0.28, 0.45].map(|head| Settings {
+fn builds() -> [Settings; 5] {
+    let usual = Settings::default();
+    [
+        (usual.head, usual.plumpness),
+        (0.28, 0.0),
+        (0.28, 1.0),
+        (0.45, 0.0),
+        (0.45, 1.0),
+    ]
+    .map(|(head, plumpness)| Settings {
         head,
-        ..Settings::default()
+        plumpness,
+        ..usual
     })
 }
 
