@@ -60,7 +60,7 @@ const WHEEL_ESCAPE: f32 = 320.0;
 /// In the wheel the mouse runs down or up the screen, but this far turned from
 /// the side, in radians. Seen from the front or from behind, a wheel is only a strip,
 /// and its rim would hide the face.
-const WHEEL_YAW: f32 = 0.7;
+const WHEEL_YAW: f32 = 0.95;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {

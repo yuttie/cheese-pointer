@@ -150,7 +150,7 @@ fn scrolling_puts_it_into_a_wheel_for_a_while() {
     assert!(pet.wheel_speed > WHEEL_SPEED * 0.9);
     assert_eq!(pet.tip(), here);
     let heading = (pet.nose - pet.neck).normalize();
-    assert!(heading.x.abs() > 0.7, "not seen from the side: {heading}");
+    assert!(heading.x.abs() > 0.5, "not seen from the side: {heading}");
     assert_eq!(pet.frame_budget(), None);
     assert_intact(&pet);
 
@@ -176,7 +176,7 @@ fn it_runs_to_where_the_user_scrolls() {
             }
             assert!(pet.wheel() > 0.9);
             let heading = (pet.nose - pet.neck).normalize();
-            assert!(heading.y * way as f32 > 0.5, "{way}: {heading}");
+            assert!(heading.y * way as f32 > 0.7, "{way}: {heading}");
             // It turns the short way.
             let last = side.replace(heading.x.signum());
             assert!(last.is_none_or(|last| last == heading.x.signum()));
