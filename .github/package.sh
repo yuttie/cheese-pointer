@@ -20,7 +20,7 @@ trap 'rm -rf "$work"' EXIT
 fill() {
     mkdir -p "$work/$1/licenses"
     install -m 755 "$programs/program-$2/$3" "$work/$1/"
-    install -m 644 README.md "$work/$1/"
+    install -m 644 README.md LICENSE "$work/$1/"
     cargo about generate --locked --fail --target "$2" \
         --output-file "$work/$1/licenses/crates.txt" about.hbs
     install -m 644 "$rust/share/doc/rust/COPYRIGHT-library.html" \
