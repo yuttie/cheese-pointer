@@ -68,7 +68,7 @@ fn main() {
     let moods = [
         after(1.0, still, &[]),
         after(1.0, |t| Vec2::new(260.0 * t, 110.0 * t), &[(0.2, press)]),
-        after(1.85, |t| Vec2::new((400.0 * t).min(40.0), 0.0), &scroll),
+        after(1.9, |t| Vec2::new((400.0 * t).min(40.0), 0.0), &scroll),
         after(
             6.2,
             |t| Vec2::new((-400.0 * t).max(-90.0), (300.0 * t).min(60.0)),
