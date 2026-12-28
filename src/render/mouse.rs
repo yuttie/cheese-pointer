@@ -832,6 +832,15 @@ impl Model {
         ) + self.leaning(0.1) * 0.5;
         let wrist = self.stand(paw + 1.6 * girth, 4.7 * apart, 1.9 * girth + lift);
         let palm = self.stand(paw, 4.8 * apart, 1.2 * girth + lift);
+        // Asleep, it lies on its paws.
+        let under = |at: Vec3, back: f32, side: f32| {
+            at.lerp(
+                self.stand(chest + back * girth, side * apart, at.z),
+                pose.curl,
+            )
+        };
+        let elbow = under(elbow, 5.0, 3.6);
+        let (wrist, palm) = (under(wrist, 3.6, 2.6), under(palm, 1.8, 2.0));
         let level = self.head.direction(1.0, side * 0.12).extend(0.0);
         let posed = self.posture.posed;
         let mut joints = [shoulder, elbow, wrist, palm];
