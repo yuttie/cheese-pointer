@@ -1,6 +1,6 @@
 use super::mouse::{FORELEG, HIND_LEG, Model};
 use super::*;
-use crate::camera::project;
+use crate::camera::{TO_VIEWER, project};
 use crate::pet::{Button, Event, Settings, gallop, pratfall};
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
@@ -777,4 +777,39 @@ fn its_tail_keeps_its_length_when_it_runs() {
             assert!(off.abs() < 0.1, "{off}, {i}, {settings:?}");
         }
     }
+}
+
+#[test]
+fn a_contour_parts_two_limbs_but_not_the_pieces_of_one() {
+    let flesh = sculpt::Flesh {
+        id: 0,
+        blend: 3.0,
+        contour: Some(Vec3::X),
+    };
+    let ball = |x: f32, near: f32, r: f32| sculpt::Ball {
+        at: Vec3::X * x + TO_VIEWER * near,
+        r,
+        color: Vec3::ONE,
+    };
+    // How many pixels are red, the colour of the contours, on the way across.
+    let red = |limbs: &[&[sculpt::Ball]], across: Range<i32>| {
+        const SCALE: f32 = 4.0;
+        let mut sculpt = sculpt::Sculpt::default();
+        for limb in limbs {
+            sculpt.limb(limb, flesh);
+        }
+        let mut pixmap = Pixmap::new(200, 200).unwrap();
+        let view = Transform::from_scale(SCALE, SCALE).post_translate(100.0, 100.0);
+        sculpt.render(&mut pixmap.as_mut(), view);
+        (across.start * 4..across.end * 4)
+            .map(|x| pixmap.pixel((100 + x) as u32, 100).unwrap())
+            .filter(|color| color.red() / 2 > color.green())
+            .count()
+    };
+    // One is only a little in front of the other, less than they melt together.
+    let (front, behind) = ([ball(0.0, 0.0, 12.0)], [ball(0.0, -18.4, 20.0)]);
+    assert!(red(&[&front, &behind], -17..17) > 0);
+    // A steep one that comes towards the viewer.
+    let steep = [-6.0, -3.0, 0.0, 3.0, 6.0].map(|x| ball(x, 6.0 * x, 10.0));
+    assert_eq!(red(&[&steep], -14..14), 0);
 }
