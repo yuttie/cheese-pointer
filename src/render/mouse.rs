@@ -387,12 +387,15 @@ impl Model {
         let waving = || {
             let root = Vec2::new(-self.build.trunk - 2.0, LYING + 2.5);
             let ahead = self.facing(1.0).forward;
+            // It keeps its length, so all of it goes along with the rump at once.
+            let now = bend(&self.build, &pratfall::posture(1.0), pose, 0.0);
+            let pulled = now.place(root).x - root.x;
             std::array::from_fn(|i| {
                 let along = i as f32 / (TAIL_JOINTS - 1) as f32;
                 let back = bend(&self.build, &pratfall::posture(1.0), pose, -0.45 * along);
-                let moved = (back.place(root) - root) * (1.0 - 0.6 * along);
+                let moved = (back.place(root).y - root.y) * (1.0 - 0.6 * along);
                 let held = 3.0 * pose.gallop * (along * PI).sin();
-                let at = rest[i] + (ahead * moved.x).extend(moved.y + held);
+                let at = rest[i] + (ahead * pulled).extend(moved + held);
                 at.with_z(at.z.max(LYING) - self.hop)
             })
         };

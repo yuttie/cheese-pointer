@@ -758,3 +758,23 @@ fn its_feet_do_not_slip_while_it_runs_whatever_the_frame_rate() {
         }
     }
 }
+
+#[test]
+fn its_tail_keeps_its_length_when_it_runs() {
+    for settings in builds() {
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        let length = |pet: &Pet| -> f32 {
+            let model = Model::new(pet, &pet.pose());
+            (model.tail().windows(2))
+                .map(|link| link[0].distance(link[1]))
+                .sum()
+        };
+        let usual = length(&pet);
+        for i in 0..240 {
+            let scroll = [Event::Scroll(1)];
+            pet.update(FRAME, Vec2::ZERO, if i % 6 == 0 { &scroll } else { &[] });
+            let off = length(&pet) / usual - 1.0;
+            assert!(off.abs() < 0.1, "{off}, {i}, {settings:?}");
+        }
+    }
+}
