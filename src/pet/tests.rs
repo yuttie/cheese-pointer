@@ -350,10 +350,10 @@ fn turn_round(settings: Settings, mut check: impl FnMut(&Pet, f32, &[Vec2])) {
     let mut pet = Pet::new(settings, here);
     for i in 0..480 {
         let scroll = [Event::Scroll(if i < 240 { 1 } else { -1 })];
-        let (feet, aside) = (pet.feet, pet.run_aside);
+        let (feet, aside) = (pet.feet, pet.aside.x);
         pet.update(dt, here, if i % 60 == 0 { &scroll } else { &[] });
         if i >= 240 {
-            let aside = Vec2::X * (pet.run_aside - aside);
+            let aside = Vec2::X * (pet.aside.x - aside);
             let went: Vec<_> = (feet.iter().zip(&pet.feet))
                 .filter(|(a, b)| a.up == 0.0 && b.up == 0.0)
                 .map(|(a, b)| b.at - a.at + aside)
@@ -409,8 +409,8 @@ fn its_head_turns_round_first_and_its_rump_last() {
                 *round = time;
             }
         }
-        farthest = farthest.max(pet.run_aside.abs());
-        if pet.run_aside.abs() > 4.0 {
+        farthest = farthest.max(pet.aside.x.abs());
+        if pet.aside.x.abs() > 4.0 {
             back = time;
         }
     });
@@ -436,8 +436,8 @@ fn its_nose_does_not_stay_behind_when_the_pointer_moves_while_it_runs() {
             &[]
         };
         pet.update(FRAME, at, events);
-        assert!((pet.run_aside - before).abs() < 4.0, "it jumps");
-        before = pet.run_aside;
+        assert!((pet.aside.x - before).abs() < 4.0, "it jumps");
+        before = pet.aside.x;
         assert!(i < 20 || before.abs() < 6.0, "{i}: {before}");
     }
     assert_eq!(before, 0.0);
@@ -592,7 +592,7 @@ fn its_nose_stays_near_the_cursor_however_often_the_user_scrolls_back() {
         for i in 0..300 {
             let scroll = [Event::Scroll(if i % 2 == 0 { 1 } else { -1 })];
             pet.update(FRAME, way * 59.0, &scroll);
-            let aside = pet.pose().aside;
+            let aside = pet.pose().aside.x;
             assert!(aside.abs() < 50.1, "{aside}, {i}, {heading}");
         }
     }

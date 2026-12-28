@@ -200,9 +200,9 @@ pub struct Pet {
     run: f32,
     gallop: f32,
     feet: gallop::Feet,
-    /// How far its nose is to the right of the cursor, on the ground. The page does not
-    /// move to the side, so neither may the feet that it turns round on.
-    run_aside: f32,
+    /// How far its nose is from the cursor, on the ground. The page does not move to the
+    /// side, so neither may the feet that it turns round on.
+    aside: Vec2,
     /// Which way round it goes if both are as long, as a factor. It is 0 while it looks
     /// where it runs, and will take the shorter one.
     run_side: f32,
@@ -264,7 +264,7 @@ impl Pet {
             run: 0.0,
             gallop: 0.0,
             feet: Default::default(),
-            run_aside: 0.0,
+            aside: Vec2::ZERO,
             run_side: 1.0,
             run_down: 1.0,
             run_left: 0.0,
@@ -450,7 +450,7 @@ impl Pet {
         let rate = if self.runs() { 14.0 } else { 9.0 };
         self.gallop += (f32::from(self.runs()) - self.gallop) * ease(rate, dt);
         if !self.runs() && self.gallop < 0.002 {
-            (self.run, self.gallop, self.run_aside) = (0.0, 0.0, 0.0);
+            (self.run, self.gallop, self.aside) = (0.0, 0.0, Vec2::ZERO);
         }
     }
 
@@ -529,10 +529,10 @@ impl Pet {
             // The pointer takes the nose along if it moves, and the feet with it. They
             // would stay behind otherwise and stretch the legs out to the side.
             let rest = if self.runs() { 0.0 } else { 9.0 * dt };
-            let back = -self.run_aside * (1.0 - (-rest - new.distance(old) / (6.0 * s)).exp());
-            self.run_aside += back;
+            let back = -self.aside * (1.0 - (-rest - new.distance(old) / (6.0 * s)).exp());
+            self.aside += back;
             if new == old {
-                over_ground.x += back;
+                over_ground += back;
             }
         }
         for i in 1..=steps as usize {
@@ -564,7 +564,7 @@ impl Pet {
         let head = (self.nose - self.neck).normalize_or(chest);
         let bend = chest.angle_to(head);
         // Its nose has to get back to the cursor.
-        let back = (-self.run_aside / (25.0 * s)).clamp(-0.9, 0.9);
+        let back = (-self.aside.x / (25.0 * s)).clamp(-0.9, 0.9);
         let mut left = head.angle_to(Vec2::new(back, self.run_down));
         if left.abs() < 0.5 {
             self.run_side = 0.0;
@@ -582,7 +582,7 @@ impl Pet {
         let neck = self.neck + head * step * push;
         let nose = neck + head * self.build.head * s;
         let got = nose - self.nose;
-        self.run_aside = (self.run_aside + got.x).clamp(-MAX_ASIDE * s, MAX_ASIDE * s);
+        self.aside.x = (self.aside.x + got.x).clamp(-MAX_ASIDE * s, MAX_ASIDE * s);
         self.neck = neck;
         for place in [&mut self.neck, &mut self.rump]
             .into_iter()
@@ -800,7 +800,7 @@ impl Pet {
             gallop: self.gallop,
             effort: 0.6 + 0.4 * self.run / gallop::SPEED,
             feet: self.feet,
-            aside: self.run_aside / self.settings.size,
+            aside: self.aside / self.settings.size,
 
             curl: self.curl,
             poke: self.poke_progress(),
@@ -828,8 +828,8 @@ pub(crate) struct Pose {
     pub gallop: f32,
     pub effort: f32,
     pub feet: gallop::Feet,
-    /// See [`Pet::run_aside`].
-    pub aside: f32,
+    /// See [`Pet::aside`].
+    pub aside: Vec2,
     pub curl: f32,
     /// Progress from 0 to 1, where it stays when there is nothing to poke.
     pub poke: f32,
