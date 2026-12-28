@@ -709,3 +709,23 @@ fn its_bones_keep_their_lengths_when_it_runs() {
         }
     }
 }
+
+#[test]
+fn its_hind_legs_stay_below_it_when_the_pointer_moves_while_it_turns_round() {
+    for (direction, later) in (0..8).flat_map(|i| (0..6).map(move |later| (i, later))) {
+        let drift = Vec2::from_angle(direction as f32 / 8.0 * TAU) * 40.0;
+        let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
+        for i in 0..120 + later {
+            let back = i >= 60 + later;
+            let scroll = [Event::Scroll(if back { -1 } else { 1 })];
+            let events = if i % 6 == 0 { &scroll[..] } else { &[] };
+            let time = (i as f32 - 48.0).max(0.0) * FRAME.as_secs_f32();
+            pet.update(FRAME, drift * time, events);
+            let (_, forward) = pet.spine().at(0.8 * pet.build().trunk);
+            for leg in legs(&pet)[0] {
+                let aside = forward.perp().dot((leg[3] - leg[0]).truncate()).abs();
+                assert!(aside < 9.0, "{aside}, {i}, {later}, {drift}");
+            }
+        }
+    }
+}

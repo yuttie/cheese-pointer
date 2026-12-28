@@ -526,11 +526,14 @@ impl Pet {
         let mut over_ground = new - old;
         let mut way = Vec2::ZERO;
         if self.gallop > 0.0 {
-            // The pointer takes the nose along if it moves.
+            // The pointer takes the nose along if it moves, and the feet with it. They
+            // would stay behind otherwise and stretch the legs out to the side.
             let rest = if self.runs() { 0.0 } else { 9.0 * dt };
             let back = -self.run_aside * (1.0 - (-rest - new.distance(old) / (6.0 * s)).exp());
             self.run_aside += back;
-            over_ground.x += back;
+            if new == old {
+                over_ground.x += back;
+            }
         }
         for i in 1..=steps as usize {
             if self.gallop > 0.0 {
