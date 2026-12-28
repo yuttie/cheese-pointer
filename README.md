@@ -99,9 +99,9 @@ is killed. It changes no settings of Windows.
   shapes that programs ask for, such as the text beam or resize arrows, are not
   shown. Use `follow` without `cheese` if you need them.
 - Being drawn by a program, it lags the hardware cursor by a frame or two.
-- It cannot turn round within its own length. When you scroll back, its nose is beside
-  the point you click with for less than a second, usually by up to 20 pixels (at size
-  1), and by up to 35 if you change your mind halfway.
+- It cannot turn round within its own length. When it has to do so to run where you
+  scroll, its nose is beside the point you click with for less than a second, usually by
+  up to 20 pixels (at size 1), and by up to 35 if you change your mind halfway.
 - It appears in screenshots and recordings.
 - There is no sound.
 - Scrolling with a touchpad is untested, on Linux as well as on Windows.
