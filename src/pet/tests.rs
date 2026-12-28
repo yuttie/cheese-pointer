@@ -269,7 +269,7 @@ fn whatever_interrupts_the_grooming_puts_the_forepaws_down_quickly() {
         if let Event::Press(button) = event {
             pet.update(FRAME, here, &[Event::Release(button)]);
         }
-        run(&mut pet, GROOM_DROP, here);
+        run(&mut pet, wash::HURRY, here);
         assert_eq!(pet.pose().groom, 0.0, "{event:?}");
     }
 }
@@ -282,12 +282,12 @@ fn grooming_is_a_smooth_motion() {
     run(&mut pet, GROOM_START - 0.1, here);
     assert_eq!(raised(&pet), 0.0);
     assert!(pet.frame_budget().is_some());
-    run(&mut pet, 0.1 + GROOM_RAISE / 2.0, here);
+    run(&mut pet, 0.1 + wash::RAISE / 2.0, here);
     assert!((0.3..0.7).contains(&raised(&pet)));
     assert_eq!(pet.frame_budget(), None);
-    run(&mut pet, GROOM_RAISE, here);
+    run(&mut pet, wash::RAISE, here);
     assert_eq!(raised(&pet), 1.0);
-    run(&mut pet, GROOM_LENGTH, here);
+    run(&mut pet, wash::LENGTH, here);
     assert_eq!(raised(&pet), 0.0);
     assert!(pet.frame_budget().is_some());
 }

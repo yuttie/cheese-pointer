@@ -12,7 +12,9 @@ use super::sculpt::{Ball, Corner, Flesh, Rgb, Sculpt, Tint, mix};
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project, seen_at};
 use crate::pet::pratfall::{self, LANDED, Posture, SEATED, tail_swing};
-use crate::pet::{Build, HIPS, POKE, POKED, Pet, Pose, Spine, TAIL_JOINTS, gallop, rear, smooth};
+use crate::pet::{
+    Build, HIPS, POKE, POKED, Pet, Pose, Spine, TAIL_JOINTS, gallop, rear, smooth, wash,
+};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
@@ -314,7 +316,8 @@ impl Model {
         // How far it looks up the screen.
         let away = (-head.forward.y).max(0.0);
         let fall = pratfall::posture(pose.pratfall);
-        let posture = rear::posture(fall, pose.stand, pose.stood_for);
+        let stands = rear::posture(fall, pose.stand, pose.stood_for);
+        let posture = wash::posture(stands, pose.groom, pose.groomed_for);
         let mut model = Self {
             nose: Vec3::ZERO,
             build,
@@ -341,8 +344,9 @@ impl Model {
         model.posture = posture;
         // Its head turns around the neck.
         let length = NOSE.x * model.head_scale;
-        let look = Vec2::from_angle(rear::look(pose.stand, pose.stood_for));
-        let turned = look.rotate(forward);
+        let look =
+            rear::look(pose.stand, pose.stood_for) + wash::look(pose.groom, pose.groomed_for);
+        let turned = Vec2::from_angle(look).rotate(forward);
         model.head = Facing {
             at: (turned - forward) * length,
             forward: turned,
@@ -412,7 +416,7 @@ impl Model {
                 at.with_z(at.z.max(LYING) - self.hop)
             })
         };
-        if pose.pratfall >= 1.0 && pose.stand == 0.0 {
+        if pose.pratfall >= 1.0 && pose.stand + pose.groom == 0.0 {
             return if pose.gallop > 0.0 { waving() } else { rest };
         }
         let swung = |along: f32| tail_swing(pose.pratfall, along);
@@ -720,6 +724,7 @@ impl Model {
         let twitch = 0.12 * (pose.clock * 1.3 + side).sin().powi(9);
         // Ears fold back when running fast and when asleep.
         let fold = pose.ears_back.max(0.5 * pose.curl) - 0.3 * pose.jolt + twitch;
+        let fold = fold + wash::fold(pose.groom, pose.groomed_for);
         // When its back is turned, it lays them along its neck. Otherwise the
         // viewer would look right down the nearer one, as into an open mouth.
         let away = (-2.0 * self.head.forward.y).clamp(0.0, 1.0);
@@ -897,25 +902,39 @@ impl Model {
             ahead = ahead.lerp(direction, posed * foot.freed);
         }
 
-        // Grooming, it rubs its face.
-        let rub = 1.1 * (pose.clock * 15.0 + side).sin();
-        let raised_wrist = self.on_head(Vec3::new(6.0, side * 4.0, -5.6));
-        let raised_palm = self.on_head(Vec3::new(9.8 + rub, side * 2.8, -4.0 + 0.6 * rub));
-        // The elbow keeps to the outside and below, or the arm would get longer.
-        let bent = self.at(chest, 1.2 * apart, -1.4 * girth) - self.at(chest, 0.0, 0.0);
-        let raised_elbow = shoulder.midpoint(raised_wrist) + bent;
-        let raised_ahead = self.head_direction(Vec3::new(0.7, -side * 0.35, 0.6));
-        let [shoulder, elbow, wrist, palm] = joints;
-        let joints = [
-            shoulder,
-            elbow.lerp(raised_elbow, pose.groom),
-            wrist.lerp(raised_wrist, pose.groom),
-            palm.lerp(raised_palm, pose.groom),
-        ];
-        (
-            joints,
-            ahead.lerp(raised_ahead, pose.groom).normalize_or(ahead),
-        )
+        if pose.groom > 0.0 {
+            // It washes its face.
+            let palm = joints[3].lerp(self.washed(pose, side), pose.groom);
+            // The fingers lie around the face.
+            let fingers = self.head_direction(Vec3::new(0.35, -side * 0.6, 0.7));
+            let hand = (joints[3] - joints[2]).normalize_or(ahead);
+            let hand = hand.lerp(fingers, pose.groom).normalize_or(ahead);
+            let [upper, lower, last] = FORELEG.map(|length| length * girth);
+            let way = palm - hand * last - shoulder;
+            // The shoulder blade glides over the ribs, as far as the size of the head
+            // calls for.
+            let glide = way.length() - 0.97 * (upper + lower);
+            let glide = glide.clamp(0.0, 0.55 * self.build.head);
+            let from = shoulder + way.normalize_or(Vec3::Z) * glide;
+            // The elbow points down and outwards.
+            let below = self.head.direction(-0.4, side).extend(-1.0);
+            let usual = joints[1] - shoulder.midpoint(joints[2]);
+            let bend = usual.lerp(below, pose.groom);
+            let [elbow, wrist] = reach(from, palm - hand * last, (upper, lower), bend);
+            let washes = smooth(pose.groom / 0.15);
+            let leg = [from, elbow, wrist, wrist + hand * last];
+            for (joint, to) in joints.iter_mut().zip(leg) {
+                *joint = joint.lerp(to, washes);
+            }
+            ahead = ahead.lerp(fingers, pose.groom);
+        }
+        (joints, ahead.normalize_or(level))
+    }
+
+    /// Where the palm is that washes the face.
+    pub fn washed(&self, pose: &Pose, side: f32) -> Vec3 {
+        let at = wash::paw(pose.groomed_for, side);
+        self.on_head(Vec3::new(at.x, at.y * side, at.z))
     }
 
     fn front_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {

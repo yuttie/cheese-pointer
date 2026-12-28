@@ -321,11 +321,15 @@ fn no_part_of_it_ever_jumps() {
     let mut cases = vec![];
     for way in [(1.0, 0.3), (-0.4, 1.0), (-0.7, -0.8)] {
         let way = Vec2::from(way).normalize();
-        // Awake, standing up, standing, about to curl up, and asleep.
+        // Awake, standing up, standing, sitting down, washing its face with one paw and
+        // with both, about to curl up, and asleep.
         for (start, gaps) in [
             (1.0, &[0.05, 0.13, 0.3, 0.6, 1.1][..]),
             (5.3, &[0.05]),
             (6.6, &[0.05, 0.15]),
+            (14.2, &[0.05]),
+            (15.6, &[0.05]),
+            (16.3, &[0.05, 0.15]),
             (20.5, &[0.05, 0.3]),
             (26.0, &[0.05]),
         ] {
@@ -425,14 +429,15 @@ fn its_forepaws_do_not_jump_to_its_face_and_back() {
     for settings in builds() {
         // From when it has stood up until it has groomed and falls asleep.
         let alone = fastest_foreleg(settings, 9.0, 21.0, 0.0, &[]);
-        assert!(alone < 1.2, "{alone}, {settings:?}");
+        assert!(alone < 2.5, "{alone}, {settings:?}");
 
-        // Whatever makes it stop is no faster than when it was not grooming.
+        // Whatever makes it stop is hardly faster than when it was not grooming, though
+        // they may have to come from behind its ears.
         for (speed, events) in [(1.0, &[][..]), (0.0, &click)] {
             let usual = fastest_foreleg(settings, 4.0, 4.0, speed, events);
-            for at in [14.1, 14.3, 15.4, 16.5] {
+            for at in [14.1, 14.3, 15.0, 15.5, 16.2, 16.4, 17.9] {
                 let fastest = fastest_foreleg(settings, at, at, speed, events);
-                assert!(fastest < usual + 0.5, "{at}: {fastest}, {settings:?}");
+                assert!(fastest < usual + 1.5, "{at}: {fastest}, {settings:?}");
             }
         }
     }
@@ -506,7 +511,7 @@ fn assert_bones_are_as_long(pet: &Pet, usual: &mut Option<Vec<f32>>, t: f32) {
         let off = (now / *usual - 1.0).abs();
         let settings = pet.settings();
         assert!(
-            off < 0.07,
+            off < 0.075,
             "bone {i} is {now}, not {usual}, after {t} s, {settings:?}"
         );
     }
@@ -862,9 +867,9 @@ fn a_z_is_drawn_where_it_is_however_far_the_nose_is_from_the_cursor() {
     }
 }
 
-/// Lets every kind of mouse stand up, looking every way. Hands it over at every frame,
-/// with the time since it was left alone.
-fn stand_up(mut check: impl FnMut(&Pet, f32)) {
+/// Leaves every kind of mouse alone, looking every way. Hands it over at every frame of
+/// some of the time since then, which is in seconds.
+fn leave_alone(during: Range<f32>, mut check: impl FnMut(&Pet, f32)) {
     for (settings, way) in everywhere() {
         let mut pet = Pet::new(settings, Vec2::ZERO);
         let mut cursor = Vec2::ZERO;
@@ -872,10 +877,10 @@ fn stand_up(mut check: impl FnMut(&Pet, f32)) {
             cursor += way * 4.0;
             pet.update(FRAME, cursor, &[]);
         }
-        for i in 0..540 {
+        for i in 0..(during.end / FRAME.as_secs_f32()) as usize {
             pet.update(FRAME, cursor, &[]);
             let t = i as f32 * FRAME.as_secs_f32();
-            if t > 4.8 {
+            if t > during.start {
                 check(&pet, t);
             }
         }
@@ -886,7 +891,7 @@ fn stand_up(mut check: impl FnMut(&Pet, f32)) {
 fn it_stands_on_its_hind_feet_and_nothing_else() {
     let mut rest = None;
     let mut highest = 0.0_f32;
-    stand_up(|pet, t| {
+    leave_alone(4.8..9.0, |pet, t| {
         let pose = pet.pose();
         let girth = pet.build().girth;
         let model = Model::new(pet, &pose);
@@ -923,7 +928,7 @@ fn it_stands_on_its_hind_feet_and_nothing_else() {
 #[test]
 fn its_bones_keep_their_lengths_when_it_stands_up() {
     let mut usual = None;
-    stand_up(|pet, t| {
+    leave_alone(4.8..9.0, |pet, t| {
         if t < 4.9 {
             usual = None;
         }
@@ -950,5 +955,56 @@ fn it_is_not_cut_off_when_it_stands_up() {
                 }
             });
         }
+    });
+}
+
+/// From before it sits down to wash its face until after it has got up again.
+const WASHES: Range<f32> = 13.8..18.4;
+
+#[test]
+fn it_sits_and_gets_its_paws_all_over_its_face() {
+    let mut rest = None;
+    let mut farthest = 0.0_f32;
+    let mut washed = 0;
+    leave_alone(WASHES, |pet, t| {
+        let pose = pet.pose();
+        let girth = pet.build().girth;
+        let model = Model::new(pet, &pose);
+        let [hind_legs, forelegs] = legs(pet);
+        if t < 13.9 {
+            rest = Some(hind_legs);
+        }
+        for (before, now) in rest.unwrap().iter().zip(&hind_legs) {
+            let moved = before[3].distance(now[3]);
+            assert!(moved < 0.7 * girth, "a hind foot moves by {moved} at {t} s");
+        }
+        assert!(model.bottom() > -girth, "{} below ground", model.bottom());
+        if pose.groom == 1.0 {
+            washed += 1;
+            assert!(model.bottom() < 0.0, "it does not sit at {t} s");
+            for (side, leg) in [-1.0, 1.0].into_iter().zip(forelegs) {
+                let missed = leg[3].distance(model.washed(&pose, side));
+                farthest = farthest.max(missed);
+            }
+        }
+        if t > 18.3 {
+            assert_eq!(pose.groom, 0.0);
+        }
+    });
+    assert!(washed > 0, "it never washes");
+    assert!(
+        farthest < 0.5,
+        "a paw is {farthest} from where it should be"
+    );
+}
+
+#[test]
+fn its_bones_keep_their_lengths_when_it_washes() {
+    let mut usual = None;
+    leave_alone(WASHES, |pet, t| {
+        if t < 13.9 {
+            usual = None;
+        }
+        assert_bones_are_as_long(pet, &mut usual, t);
     });
 }

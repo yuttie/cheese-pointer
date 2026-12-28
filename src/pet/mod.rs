@@ -16,6 +16,7 @@ mod particles;
 pub(crate) mod pratfall;
 pub(crate) mod rear;
 mod spine;
+pub(crate) mod wash;
 
 pub use particles::{Kind as ParticleKind, Particle};
 
@@ -51,16 +52,11 @@ const TAIL_BEND: f32 = 0.42;
 const TAIL_BEND_SPEED: f32 = 40.0;
 
 /// What it does while it is left alone, over and over again: when it stands up and when
-/// it grooms, and for how long.
+/// it grooms, and for how long, unless [`wash`] says so.
 const IDLE_PERIOD: f32 = 18.0;
 const STAND_START: f32 = 5.0;
 const STAND_LENGTH: f32 = 3.4;
 const GROOM_START: f32 = 14.0;
-const GROOM_LENGTH: f32 = 2.4;
-/// How long it takes to raise the forepaws to the face, and to put them down again
-/// when something else comes up.
-const GROOM_RAISE: f32 = 0.4;
-const GROOM_DROP: f32 = 0.15;
 
 /// In companion mode, how close the mouse comes to the cursor before it stops,
 /// and how far the cursor has to get away before it sets off again.
@@ -150,6 +146,7 @@ pub enum Mood {
     Awake,
     /// It stands on its hind legs and sniffs at the air.
     Standing,
+    /// It sits on its bottom and washes its face.
     Grooming,
     Asleep,
 }
@@ -190,8 +187,9 @@ pub struct Pet {
     stand: f32,
     stood_for: f32,
 
-    /// 0 is forepaws on the ground, 1 is forepaws at the face.
+    /// The same for sitting on its bottom with its forepaws at its face.
     groom: f32,
+    groomed_for: f32,
 
     // These count down to zero.
     poke: f32,
@@ -272,6 +270,7 @@ impl Pet {
             stand: 0.0,
             stood_for: 0.0,
             groom: 0.0,
+            groomed_for: 0.0,
             poke: 0.0,
             poke_before: 1.0,
             poke_again: false,
@@ -779,13 +778,19 @@ impl Pet {
 
     fn update_groom(&mut self, dt: f32) {
         let change = if self.mood() == Mood::Grooming {
-            dt / GROOM_RAISE
+            dt / wash::RAISE
         } else if self.still_for > GROOM_START {
-            -dt / GROOM_RAISE
+            -dt / wash::DROP
         } else {
-            -dt / GROOM_DROP
+            -dt / wash::HURRY
         };
         self.groom = (self.groom + change).clamp(0.0, 1.0);
+        if self.groom == 0.0 {
+            self.groomed_for = 0.0;
+        } else if change > 0.0 {
+            // Whatever comes up stops the paws where they are.
+            self.groomed_for += dt;
+        }
     }
 
     fn update_particles(&mut self, dt: f32) {
@@ -810,7 +815,7 @@ impl Pet {
             Mood::Asleep
         } else if (STAND_START..STAND_START + STAND_LENGTH).contains(&idle) {
             Mood::Standing
-        } else if (GROOM_START..GROOM_START + GROOM_LENGTH).contains(&idle) {
+        } else if (GROOM_START..GROOM_START + wash::LENGTH).contains(&idle) {
             Mood::Grooming
         } else {
             Mood::Awake
@@ -886,6 +891,7 @@ impl Pet {
     /// Everything the renderer needs that is not a position.
     pub(crate) fn pose(&self) -> Pose {
         let asleep = self.mood() == Mood::Asleep && self.curl > 0.1;
+        let washing = self.groom > 0.5 && wash::shuts_its_eyes(self.groomed_for);
         let startle = self.startle / 0.55;
         Pose {
             clock: self.clock,
@@ -908,7 +914,8 @@ impl Pet {
             stand: smooth(self.stand),
             stood_for: self.stood_for,
             groom: smooth(self.groom),
-            eyes_shut: asleep || (self.clock % 3.7) < 0.12,
+            groomed_for: self.groomed_for,
+            eyes_shut: asleep || washing || (self.clock % 3.7) < 0.12,
             ears_back: (self.speed / 1800.0).min(1.0),
             bite: smooth(self.bite),
         }
@@ -946,6 +953,7 @@ pub(crate) struct Pose {
     pub stood_for: f32,
     /// See [`Pet::groom`].
     pub groom: f32,
+    pub groomed_for: f32,
     pub eyes_shut: bool,
     pub ears_back: f32,
     /// See [`Pet::bite`].
