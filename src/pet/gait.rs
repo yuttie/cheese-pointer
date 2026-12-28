@@ -10,7 +10,7 @@ use super::{ease, gallop};
 use std::f32::consts::{PI, TAU};
 
 /// The trunk of a real mouse, in centimetres.
-const TRUNK: f32 = 5.9;
+pub(super) const TRUNK_CM: f32 = 5.9;
 /// Real mice take no more strides than this per second, and more would only
 /// alias into a flicker on a display of 60 Hz. The feet slide beyond it.
 const MOST_STRIDES: f32 = 10.5;
@@ -98,7 +98,7 @@ impl Gait {
     /// `trunk` is in pixels at size 1.0, as are all other lengths.
     pub fn new(trunk: f32) -> Self {
         Self {
-            scale: trunk / TRUNK,
+            scale: trunk / TRUNK_CM,
             speed: 0.0,
             done: 0.0,
             going: 0.0,
@@ -117,7 +117,7 @@ impl Gait {
         // the legs going for long.
         self.speed = self.speed.min(MANNERS[MANNERS.len() - 1].speed);
         let strides = (travelled / Manner::at(self.speed).stride).min(MOST_STRIDES * dt);
-        let strides = strides + (gallop::STRIDES * dt - strides) * gallop;
+        let strides = strides + (gallop::STRIDES_PER_SECOND * dt - strides) * gallop;
         self.done = (self.done + strides).fract();
         self.going += (f32::from(self.speed > 2.0) - self.going) * ease(16.0, dt);
     }
@@ -179,7 +179,7 @@ mod tests {
     /// A mouse whose pixels are centimetres and that has run long enough to do so
     /// evenly.
     fn running(speed: f32) -> Gait {
-        let mut gait = Gait::new(TRUNK);
+        let mut gait = Gait::new(TRUNK_CM);
         for _ in 0..2000 {
             gait.update(speed * DT, 0.0, DT);
         }

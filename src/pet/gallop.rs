@@ -21,6 +21,7 @@
 //!
 //! Lengths are in logical pixels at size 1.0.
 
+use super::gait::TRUNK_CM;
 use super::spine::Spine;
 use super::{Build, smooth, track};
 use glam::Vec2;
@@ -29,10 +30,12 @@ use std::f32::consts::{PI, TAU};
 /// How fast it runs, in lengths of its trunk per second. For a real mouse that is
 /// 59 cm/s.
 pub(crate) const SPEED: f32 = 10.0;
-/// How many strides it takes per second. Each is as long as those of a mouse at 80 cm/s,
-/// which the legs can just reach. Mice take 8.5 +- 1.1 in a gallop, but on a screen, that
-/// looks hectic. This is a gallop in slow motion.
-pub(crate) const STRIDES: f32 = SPEED / 1.94;
+/// How long a stride is, in lengths of its trunk. For a real mouse that is 11.4 cm; the
+/// longest that were measured are 11 to 12 cm. The legs cannot reach much farther.
+const STRIDE: f32 = 11.4 / TRUNK_CM;
+/// Mice take 8.5 +- 1.1 in a gallop, but on a screen, that looks hectic. This is a gallop
+/// in slow motion.
+pub(crate) const STRIDES_PER_SECOND: f32 = SPEED / STRIDE;
 /// The share of a stride in which a foot is on the ground. That is from 35 % if both
 /// feet of a pair land together to 43 % if they do so one after the other.
 const GROUNDED: f32 = 0.35;
@@ -45,8 +48,8 @@ const LATER: f32 = 0.1;
 const BENT: f32 = 0.0;
 /// How high it lifts its hind feet and its forefeet. Mice lift theirs by 0.6 cm in a trot
 /// and by up to 1.2 cm in a bound, but the hips and shoulders of this one are too low.
-const LIFT: f32 = 0.9 / 5.9;
-const FORE_LIFT: f32 = 0.5 / 5.9;
+const LIFT: f32 = 0.9 / TRUNK_CM;
+const FORE_LIFT: f32 = 0.5 / TRUNK_CM;
 
 /// How far the trunk is raised at the pelvis, the loins, the chest and the neck, in
 /// radians, when that much of a stride is done. That is 0 for a mouse at rest.
@@ -174,7 +177,7 @@ pub(crate) fn step(
                     foot.from = seen(foot.at);
                 }
                 // The body passes over the middle of where the foot stands.
-                let reach = speed * GROUNDED / STRIDES;
+                let reach = speed * GROUNDED / STRIDES_PER_SECOND;
                 let ahead = if hind {
                     Vec2::X
                 } else {
