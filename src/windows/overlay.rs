@@ -1,4 +1,4 @@
-//! The window that the mouse is shown in.
+//! The windows that the pet is shown in.
 
 use super::{NAME, check, create_window};
 use anyhow::{Context, Result};
@@ -17,17 +17,17 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DispatchMessageW, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, SW_HIDE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, ULW_ALPHA,
-    UpdateLayeredWindow, WM_CLOSE, WM_DPICHANGED, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    DefWindowProcW, DispatchMessageW, GW_HWNDPREV, GetWindow, HWND_TOPMOST, MSG, PM_REMOVE,
+    PeekMessageW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
+    ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_CLOSE, WM_DPICHANGED, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 /// The number of dots per inch that Windows calls a scale of 100 %.
 const PLAIN_DPI: f32 = 96.0;
 
 /// How often to get back above other windows that also want to be above all others,
-/// such as the taskbar.
+/// should they have got there without being noticed.
 const RAISE: Duration = Duration::from_secs(1);
 
 /// How many physical pixels a logical one has on the display at, or closest to, a
@@ -56,37 +56,90 @@ pub fn answer_messages() {
     }
 }
 
+/// Shows the pet above all other windows.
 pub struct Overlay {
-    window: HWND,
-    canvas: Option<Canvas>,
-    /// `None` while it is hidden.
-    raised: Option<Instant>,
+    mouse: Sprite,
+    /// The window that was above the pet even after it had been brought to the front,
+    /// and when that was. `None` while it is hidden.
+    raised: Option<(HWND, Instant)>,
 }
 
 impl Overlay {
     pub fn new() -> Result<Self> {
-        // Neither clicks nor the keyboard nor the taskbar get to it.
-        let style =
-            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-        let window = create_window(NAME, style, Some(answer))?;
         Ok(Self {
-            window,
-            canvas: None,
+            mouse: Sprite::new(NAME)?,
             raised: None,
         })
     }
 
     /// Shows the pet wherever it is now. `scale` is that of the display there.
     pub fn draw(&mut self, pet: &Pet, look: &Look, scale: f32) -> Result<()> {
-        let Tile { corner, side } = Tile::around(pet.tip() * scale, pet.reach() * scale);
+        let tile = Tile::around(pet.tip() * scale, pet.reach() * scale);
+        let origin = tile.corner.as_vec2() / scale;
+        self.mouse.show(&tile, |target| {
+            render::draw(pet, look, target, origin, scale);
+        })?;
+
+        // A menu that has just been opened may be in front of it.
+        let above = self.mouse.above();
+        let raised =
+            (self.raised).is_some_and(|(before, at)| before == above && at.elapsed() < RAISE);
+        if !raised {
+            self.raised = Some((self.raise(), Instant::now()));
+        }
+        Ok(())
+    }
+
+    /// Brings the pet to the front, and returns the window that is above it even so.
+    fn raise(&self) -> HWND {
+        self.mouse.raise();
+        let mut above = self.mouse.above();
+        // Another window may have come to the front at the same time, and must not be
+        // taken for one that always stays there.
+        for _ in 0..3 {
+            self.mouse.raise();
+            let before = std::mem::replace(&mut above, self.mouse.above());
+            if above == before {
+                break;
+            }
+        }
+        above
+    }
+
+    /// Hides the pet until it is drawn again.
+    pub fn hide(&mut self) {
+        self.mouse.hide();
+        self.raised = None;
+    }
+}
+
+/// A window with a picture that lets everything through that the user does.
+struct Sprite {
+    window: HWND,
+    canvas: Option<Canvas>,
+}
+
+impl Sprite {
+    fn new(name: &str) -> Result<Self> {
+        // Neither clicks nor the keyboard nor the taskbar get to it.
+        let style =
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        Ok(Self {
+            window: create_window(name, style, Some(answer))?,
+            canvas: None,
+        })
+    }
+
+    /// Has `paint` fill the tile. It is not seen before the window is raised for the
+    /// first time.
+    fn show(&mut self, tile: &Tile, paint: impl FnOnce(&mut PixmapMut)) -> Result<()> {
+        let &Tile { corner, side } = tile;
         let canvas = match self.canvas.take() {
             Some(canvas) if canvas.side == side => canvas,
             _ => Canvas::new(side)?,
         };
         let canvas = self.canvas.insert(canvas);
-        canvas.paint(|target| {
-            render::draw(pet, look, target, corner.as_vec2() / scale, scale);
-        })?;
+        canvas.paint(paint)?;
 
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -111,19 +164,22 @@ impl Overlay {
                 ULW_ALPHA,
             )
         };
-        check(updated != 0, "cannot show the mouse")?;
-        if self.raised.is_none_or(|raised| raised.elapsed() >= RAISE) {
-            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-            unsafe { SetWindowPos(self.window, HWND_TOPMOST, 0, 0, 0, 0, flags) };
-            self.raised = Some(Instant::now());
-        }
-        Ok(())
+        check(updated != 0, "cannot show the mouse")
     }
 
-    /// Hides the mouse until it is drawn again.
-    pub fn hide(&mut self) {
+    /// The window directly above this one, if any.
+    fn above(&self) -> HWND {
+        unsafe { GetWindow(self.window, GW_HWNDPREV) }
+    }
+
+    /// Puts it above all others and makes it visible if it is not yet.
+    fn raise(&self) {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        unsafe { SetWindowPos(self.window, HWND_TOPMOST, 0, 0, 0, 0, flags) };
+    }
+
+    fn hide(&self) {
         unsafe { ShowWindow(self.window, SW_HIDE) };
-        self.raised = None;
     }
 }
 
