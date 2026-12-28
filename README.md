@@ -15,7 +15,7 @@ corners and trails its tail.
 | drag | carries a piece of cheese until you let go |
 | click the right button | squeaks |
 | click the wheel | hops there, lands on its bottom with its tail between its legs, and hops back |
-| scroll | runs on the spot, down the page or up |
+| scroll | gallops on the spot, down the page or up |
 | do nothing | grooms itself, then curls up and sleeps |
 
 ## Requirements

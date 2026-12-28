@@ -1,7 +1,7 @@
-use super::mouse::Model;
+use super::mouse::{FORELEG, HIND_LEG, Model};
 use super::*;
 use crate::camera::project;
-use crate::pet::{Button, Event, Settings, pratfall};
+use crate::pet::{Button, Event, Settings, gallop, pratfall};
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
@@ -624,30 +624,35 @@ fn the_ground_below_it_moves_with_the_page() {
     for settings in builds() {
         for way in [1, -1] {
             let mut pet = Pet::new(settings, Vec2::ZERO);
+            // The feet, those on the left first, and whether they are on the ground.
             let mut feet = |frames: usize| {
                 for i in 0..frames {
                     let scroll = [Event::Scroll(way)];
                     let events = if i % 15 == 0 { &scroll[..] } else { &[] };
                     pet.update(FRAME, Vec2::ZERO, events);
                 }
-                legs(&pet).map(|legs| legs.map(|leg| leg[3]))
+                let [hind, fore] = legs(&pet).map(|[right, left]| [left[3], right[3]]);
+                let up = pet.pose().feet.map(|foot| foot.up);
+                std::array::from_fn(|i| ([hind, fore].as_flattened()[i], up[i] == 0.0))
             };
-            let mut before = feet(90);
+            let mut before: [(Vec3, bool); 4] = feet(90);
             let (mut stood, mut moved) = (0, 0.0);
             for _ in 0..60 {
                 let after = feet(1);
-                let feet = before.iter().flatten().zip(after.iter().flatten());
                 // Those that stay on the ground have to go where the page goes.
-                for (before, after) in feet.filter(|(a, b)| a.z.max(b.z) < 1.3) {
-                    stood += 1;
-                    moved += project(*after).y - project(*before).y;
+                for ((before, stands), (after, still)) in before.iter().zip(&after) {
+                    if *stands && *still {
+                        stood += 1;
+                        moved += after.y - before.y;
+                    }
                 }
                 before = after;
             }
             let mean = moved / stood as f32 / FRAME.as_secs_f32();
             let mean = mean * way as f32 / pet.build().trunk;
             // Scrolling down moves the page up, which is negative.
-            assert!((-7.5..-6.0).contains(&mean), "{way}: {mean}, {settings:?}");
+            let off = mean / -gallop::SPEED - 1.0;
+            assert!(off.abs() < 0.05, "{way}: {mean}, {settings:?}");
         }
     }
 }
@@ -679,5 +684,28 @@ fn the_tip_of_the_cheese_is_at_the_cursor() {
         });
         let off = tip.unwrap().distance(Vec2::splat(reach * scale));
         assert!(off < 1.0 + 0.5 * size * scale, "{size}, {scale}: {off}");
+    }
+}
+
+#[test]
+fn its_bones_keep_their_lengths_when_it_runs() {
+    for settings in builds() {
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        let girth = pet.build().girth;
+        let usual = [HIND_LEG, FORELEG].map(|leg| leg.map(|length| length * girth));
+        // Down the screen and up again.
+        for i in 0..240 {
+            let scroll = [Event::Scroll(if i < 120 { 1 } else { -1 })];
+            pet.update(FRAME, Vec2::ZERO, if i % 15 == 0 { &scroll } else { &[] });
+            if pet.pose().gallop < 0.999 {
+                continue;
+            }
+            for (legs, usual) in legs(&pet).iter().zip(usual) {
+                for (leg, bone) in legs.iter().flat_map(|leg| (0..3).map(move |i| (leg, i))) {
+                    let off = leg[bone].distance(leg[bone + 1]) / usual[bone] - 1.0;
+                    assert!(off.abs() < 0.03, "{bone}: {off}, {i}, {settings:?}");
+                }
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@
 
 mod build;
 mod gait;
+pub(crate) mod gallop;
 mod particles;
 pub(crate) mod pratfall;
 mod spine;
@@ -21,6 +22,7 @@ pub(crate) use build::Build;
 use gait::Gait;
 use glam::Vec2;
 use particles::Rng;
+use pratfall::track;
 use spine::LINKS;
 pub(crate) use spine::Spine;
 use std::time::Duration;
@@ -71,10 +73,6 @@ const POKE_AGAIN: f32 = 0.42;
 /// How long it goes on running after the last scroll event. Hyprland reports
 /// scrolling at most every 0.3 s by default, so this has to bridge that.
 const RUN_ON: f32 = 0.65;
-/// How fast it runs then, in lengths of its trunk per second. This is as fast as it
-/// trots. Any faster, its left and its right feet would go together, and it would look
-/// as if it was hopping.
-const RUN_SPEED: f32 = 9.3;
 /// How fast it turns its head there, as a rate per second.
 const RUN_TURN: f32 = 3.0;
 /// A nose faster than this, in ground pixels per second, has something else to do.
@@ -187,9 +185,13 @@ pub struct Pet {
     tail_side: f32,
 
     /// While the user scrolls, it runs on the spot: the ground slides away below it, as
-    /// if it was the page. This is how fast it runs over that, which is negative if it
-    /// runs up the screen. `run_down` is where it wants to, as a factor.
+    /// if it was the page. This is how fast it runs over that, in lengths of its trunk
+    /// per second, which is negative if it runs up the screen. `gallop` is how much its
+    /// body takes part in that, from 0 to 1. `run_down` is where it wants to, as a
+    /// factor.
     run: f32,
+    gallop: f32,
+    feet: gallop::Feet,
     run_down: f32,
     run_left: f32,
 
@@ -246,6 +248,8 @@ impl Pet {
             startle: 0.0,
             next_z: 0.0,
             run: 0.0,
+            gallop: 0.0,
+            feet: Default::default(),
             run_down: 1.0,
             run_left: 0.0,
             held_from: None,
@@ -310,7 +314,8 @@ impl Pet {
         }
         self.update_pratfall(dt);
         let travelled = self.follow_nose(old_nose, dt);
-        self.gait.update(travelled / self.settings.size, dt);
+        self.gait
+            .update(travelled / self.settings.size, self.gallop, dt);
         self.update_particles(dt);
 
         for timer in [
@@ -418,13 +423,15 @@ impl Pet {
 
     fn update_run(&mut self, dt: f32) {
         let target = if self.runs() {
-            self.run_down * RUN_SPEED
+            self.run_down * gallop::SPEED
         } else {
             0.0
         };
         self.run += (target - self.run) * ease(12.0, dt);
-        if !self.runs() && self.run.abs() < 0.04 {
-            self.run = 0.0;
+        let rate = if self.runs() { 14.0 } else { 9.0 };
+        self.gallop += (f32::from(self.runs()) - self.gallop) * ease(rate, dt);
+        if !self.runs() && self.gallop < 0.002 {
+            (self.run, self.gallop) = (0.0, 0.0);
         }
     }
 
@@ -507,6 +514,16 @@ impl Pet {
             self.update_tail(dt / steps);
         }
         self.nose = new;
+        if self.gallop > 0.0 {
+            let speed = self.run.abs() * self.build.trunk;
+            let way = Vec2::Y * self.run.signum();
+            let over_ground = (new - old + left_behind) / self.settings.size;
+            let (spine, done) = (self.spine(), self.gait.done);
+            let feet = &mut self.feet;
+            gallop::step(feet, &self.build, &spine, done, over_ground, speed, way);
+        } else {
+            self.feet = gallop::rest(&self.build, &self.spine());
+        }
         travelled
     }
 
@@ -643,7 +660,7 @@ impl Pet {
                 + self.chomp
                 + self.squeak
                 + self.startle
-                + self.run.abs()
+                + self.gallop
                 + self.run_left
                 > 0.0
             || (self.mood() != Mood::Asleep && self.curl > 0.0)
@@ -702,6 +719,9 @@ impl Pet {
         Pose {
             clock: self.clock,
             gait: self.gait,
+            gallop: self.gallop,
+            effort: 0.6 + 0.4 * self.run.abs() / gallop::SPEED,
+            feet: self.feet,
 
             curl: self.curl,
             poke: self.poke_progress(),
@@ -724,6 +744,11 @@ impl Pet {
 pub(crate) struct Pose {
     pub clock: f32,
     pub gait: Gait,
+    /// How much its whole body takes part in the running, how much of an effort that
+    /// is, and where its feet are then.
+    pub gallop: f32,
+    pub effort: f32,
+    pub feet: gallop::Feet,
     pub curl: f32,
     /// Progress from 0 to 1, where it stays when there is nothing to poke.
     pub poke: f32,

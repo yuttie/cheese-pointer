@@ -297,7 +297,7 @@ pub fn tail_swing(progress: f32, along: f32) -> f32 {
 }
 
 /// The values at a time between the `keys`, without a jerk and without overshooting.
-fn track<const N: usize>(t: f32, keys: &[(f32, [f32; N])]) -> [f32; N] {
+pub(super) fn track<const N: usize>(t: f32, keys: &[(f32, [f32; N])]) -> [f32; N] {
     let i = keys.partition_point(|key| key.0 <= t);
     if i == 0 || i == keys.len() {
         return keys[i.min(keys.len() - 1)].1;

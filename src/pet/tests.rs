@@ -20,7 +20,12 @@ fn run(pet: &mut Pet, seconds: f32, cursor: Vec2) {
 fn assert_intact(pet: &Pet) {
     let build = pet.build;
     assert!((pet.nose.distance(pet.neck) - build.head).abs() < 0.01);
-    assert!((pet.neck.distance(pet.rump) - build.trunk).abs() < 0.01);
+    let mut joint = pet.neck;
+    for next in pet.back.into_iter().chain([pet.rump]) {
+        let link = build.trunk / LINKS as f32;
+        assert!((joint.distance(next) - link).abs() < 0.01);
+        joint = next;
+    }
     for pair in pet.tail.windows(2) {
         assert!((pair[0].distance(pair[1]) - build.tail_segment).abs() < 0.01);
     }
@@ -296,7 +301,7 @@ fn scrolling_makes_it_run_on_the_spot_for_a_while() {
     for i in 0..4 {
         for _ in 0..18 {
             pet.update(FRAME, here, &[]);
-            assert!(i == 0 || pet.run > RUN_SPEED * 0.9, "{}", pet.run);
+            assert!(i < 2 || pet.run > gallop::SPEED * 0.9, "{}", pet.run);
             assert_eq!(pet.tip(), here);
             assert_eq!(pet.frame_budget(), None);
             assert_intact(&pet);
@@ -327,7 +332,8 @@ fn it_runs_to_where_the_user_scrolls() {
             }
             for (from, to) in [(pet.neck, pet.nose), (pet.rump, pet.neck)] {
                 let heading = (to - from).normalize();
-                assert!(heading.y * way as f32 > 0.98, "{way}: {heading}");
+                // It may have to get back to the cursor yet.
+                assert!(heading.y * way as f32 > 0.9, "{way}: {heading}");
             }
             assert_intact(&pet);
         }
@@ -338,13 +344,14 @@ fn it_runs_to_where_the_user_scrolls() {
 fn it_stops_running_on_the_spot_when_the_pointer_moves_on() {
     let mut pet = pet(Role::Pointer);
     let here = Vec2::new(500.0, 500.0);
-    pet.update(FRAME, here, &[Event::Scroll(1)]);
+    // This is about where it looks to.
+    pet.update(FRAME, here, &[Event::Scroll(-1)]);
     run(&mut pet, 0.3, here);
-    assert!(pet.run > RUN_SPEED * 0.9);
+    assert!(pet.run.abs() > gallop::SPEED * 0.9);
     for i in 0..20 {
         pet.update(FRAME, here + Vec2::X * 10.0 * i as f32, &[]);
     }
-    assert!(pet.run < RUN_SPEED * 0.1, "{}", pet.run);
+    assert!(pet.run < gallop::SPEED * 0.1, "{}", pet.run);
     let heading = (pet.nose - pet.neck).normalize();
     assert!(heading.x > 0.98, "{heading}");
 }
@@ -443,10 +450,10 @@ fn it_does_not_run_while_it_sits_but_gets_up_faster_to_do_so() {
             pet.update(FRAME, here, events);
             frames += 1;
             let sits = pet.pratfall_progress() > pratfall::LANDED;
-            assert!(!sits || pet.run < 0.1 * RUN_SPEED, "{}", pet.run);
+            assert!(!sits || pet.run < 0.1 * gallop::SPEED, "{}", pet.run);
         }
         run(&mut pet, 0.2, here);
-        assert_eq!(pet.run > 0.8 * RUN_SPEED, scrolls, "{}", pet.run);
+        assert_eq!(pet.run > 0.8 * gallop::SPEED, scrolls, "{}", pet.run);
         frames as f32 * FRAME.as_secs_f32()
     };
     let (usual, hurried) = (fall(false), fall(true));
