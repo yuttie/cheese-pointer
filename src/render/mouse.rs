@@ -186,7 +186,8 @@ fn seat(build: &Build, back: &Back<{ TRUNK.len() }>) -> Vec2 {
 }
 
 pub struct Model {
-    /// The hot spot: the tip of the nose, except while it pokes at something.
+    /// The hot spot: the tip of the nose, except while it pokes at something or turns
+    /// round.
     pub nose: Vec3,
     build: Build,
     /// The size of the head compared to its description.
@@ -331,7 +332,7 @@ impl Model {
             pitch: 0.14 * (1.0 - pose.curl * (1.0 - away)) + 0.25 * away,
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.jolt,
         };
-        model.nose = model.on_head(NOSE);
+        model.nose = model.on_head(NOSE) - Vec3::X * pose.aside;
         model.posture = posture;
         let neck = model.on_head(Vec3::ZERO);
         model.poke = Poke::at(pose.poke, pose.poke_before);

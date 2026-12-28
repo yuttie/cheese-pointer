@@ -15,7 +15,7 @@ corners and trails its tail.
 | drag | carries a piece of cheese until you let go |
 | click the right button | squeaks |
 | click the wheel | hops there, lands on its bottom with its tail between its legs, and hops back |
-| scroll | gallops on the spot, down the page or up |
+| scroll | gallops on the spot, down the page or up, and turns round when you scroll back |
 | do nothing | grooms itself, then curls up and sleeps |
 
 ## Requirements
@@ -99,6 +99,8 @@ is killed. It changes no settings of Windows.
   shapes that programs ask for, such as the text beam or resize arrows, are not
   shown. Use `follow` without `cheese` if you need them.
 - Being drawn by a program, it lags the hardware cursor by a frame or two.
+- It cannot turn round within its own length. When you scroll back, its nose is up to 28
+  pixels (at size 1) beside the point you click with, for about half a second.
 - It appears in screenshots and recordings.
 - There is no sound.
 - Scrolling with a touchpad is untested, on Linux as well as on Windows.

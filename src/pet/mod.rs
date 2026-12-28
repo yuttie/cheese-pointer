@@ -25,6 +25,7 @@ use particles::Rng;
 use pratfall::track;
 use spine::LINKS;
 pub(crate) use spine::Spine;
+use std::f32::consts::TAU;
 use std::time::Duration;
 
 pub const TAIL_JOINTS: usize = 11;
@@ -33,6 +34,9 @@ pub const TAIL_JOINTS: usize = 11;
 const MAX_BEND: f32 = 1.15;
 /// The same while curled up asleep.
 const CURLED_BEND: f32 = 1.75;
+/// How far each link of the trunk may turn against the one before it when it runs on
+/// the spot. Otherwise, the trunk is stiff.
+const TRUNK_BEND: f32 = 0.5;
 /// Where the hip joints are along the trunk.
 pub(crate) const HIPS: f32 = 0.72;
 
@@ -73,8 +77,11 @@ const POKE_AGAIN: f32 = 0.42;
 /// How long it goes on running after the last scroll event. Hyprland reports
 /// scrolling at most every 0.3 s by default, so this has to bridge that.
 const RUN_ON: f32 = 0.65;
-/// How fast it turns its head there, as a rate per second.
-const RUN_TURN: f32 = 3.0;
+/// To run the other way, it turns its head first, by so many radians per second. Its
+/// forelegs step after it.
+const RUN_LOOK: f32 = 14.0;
+/// How much of its speed is left when it has to turn round completely.
+const RUN_TURN: f32 = 0.2;
 /// A nose faster than this, in ground pixels per second, has something else to do.
 const RUN_ESCAPE: f32 = 320.0;
 
@@ -186,12 +193,16 @@ pub struct Pet {
 
     /// While the user scrolls, it runs on the spot: the ground slides away below it, as
     /// if it was the page. This is how fast it runs over that, in lengths of its trunk
-    /// per second, which is negative if it runs up the screen. `gallop` is how much its
-    /// body takes part in that, from 0 to 1. `run_down` is where it wants to, as a
-    /// factor.
+    /// per second, and `gallop` is how much its body takes part in that, from 0 to 1.
+    /// `run_down` is where it wants to, 1 for down the screen and -1 for up.
     run: f32,
     gallop: f32,
     feet: gallop::Feet,
+    /// How far its nose is to the right of the cursor, on the ground. The page does not
+    /// move to the side, so neither may the feet that it turns round on.
+    run_aside: f32,
+    /// Which way round it goes if both are as long, as a factor.
+    run_side: f32,
     run_down: f32,
     run_left: f32,
 
@@ -250,6 +261,8 @@ impl Pet {
             run: 0.0,
             gallop: 0.0,
             feet: Default::default(),
+            run_aside: 0.0,
+            run_side: 1.0,
             run_down: 1.0,
             run_left: 0.0,
             held_from: None,
@@ -423,15 +436,20 @@ impl Pet {
 
     fn update_run(&mut self, dt: f32) {
         let target = if self.runs() {
-            self.run_down * gallop::SPEED
+            // It is slow until its hind legs have come round.
+            let back = self.back[LINKS - 2] - self.rump;
+            let round = 0.5 + 0.5 * back.normalize_or_zero().y * self.run_down;
+            gallop::SPEED * (RUN_TURN + (1.0 - RUN_TURN) * round * round)
         } else {
             0.0
         };
-        self.run += (target - self.run) * ease(12.0, dt);
+        // It stops faster than it gets going.
+        let rate = if target < self.run { 30.0 } else { 12.0 };
+        self.run += (target - self.run) * ease(rate, dt);
         let rate = if self.runs() { 14.0 } else { 9.0 };
         self.gallop += (f32::from(self.runs()) - self.gallop) * ease(rate, dt);
         if !self.runs() && self.gallop < 0.002 {
-            (self.run, self.gallop) = (0.0, 0.0);
+            (self.run, self.gallop, self.run_aside) = (0.0, 0.0, 0.0);
         }
     }
 
@@ -446,6 +464,10 @@ impl Pet {
         if !asleep && self.curl < 0.002 {
             self.curl = 0.0;
         }
+    }
+
+    fn most_bend(&self) -> f32 {
+        MAX_BEND + (CURLED_BEND - MAX_BEND) * self.curl
     }
 
     /// The signed angle from the direction of the body to that of the head.
@@ -494,37 +516,77 @@ impl Pet {
     /// Lets the body and the tail follow the nose, which has moved from `old`. Says how
     /// far that was over the ground.
     fn follow_nose(&mut self, old: Vec2, dt: f32) -> f32 {
-        let new = self.nose;
-        // What lies on the ground stays behind when it runs, but the nose does not move.
-        let left_behind = Vec2::Y * self.run * self.build.trunk * self.settings.size * dt;
-        let travelled = (new - old + left_behind).length();
+        let (new, s) = (self.nose, self.settings.size);
+        let run = self.run * self.build.trunk * s * dt;
+        let travelled = new.distance(old) + run;
         // In steps that are short compared to the head. Turning back, the nose would
         // jump over the neck otherwise, and the body to the other side.
-        let step = 1.5 * self.settings.size;
-        let steps = (travelled / step).ceil().clamp(1.0, 100.0);
+        let steps = (travelled / (1.5 * s)).ceil().clamp(1.0, 100.0);
+        let mut over_ground = new - old;
+        let mut way = Vec2::ZERO;
+        if self.gallop > 0.0 {
+            // The pointer takes the nose along if it moves.
+            let rest = if self.runs() { 0.0 } else { 9.0 * dt };
+            let back = -self.run_aside * (1.0 - (-rest - new.distance(old) / (6.0 * s)).exp());
+            self.run_aside += back;
+            over_ground.x += back;
+        }
         for i in 1..=steps as usize {
-            self.nose = old.lerp(new, i as f32 / steps);
-            for place in [&mut self.neck, &mut self.rump]
-                .into_iter()
-                .chain(&mut self.tail)
-            {
-                *place -= left_behind / steps;
+            if self.gallop > 0.0 {
+                self.nose = old.lerp(new, (i - 1) as f32 / steps);
+                let (step, got) = self.run_on(run / steps, dt / steps);
+                way = step;
+                over_ground += got;
             }
+            self.nose = old.lerp(new, i as f32 / steps);
             self.update_spine(dt / steps);
             self.update_tail(dt / steps);
         }
         self.nose = new;
         if self.gallop > 0.0 {
-            let speed = self.run.abs() * self.build.trunk;
-            let way = Vec2::Y * self.run.signum();
-            let over_ground = (new - old + left_behind) / self.settings.size;
-            let (spine, done) = (self.spine(), self.gait.done);
-            let feet = &mut self.feet;
-            gallop::step(feet, &self.build, &spine, done, over_ground, speed, way);
+            let (spine, speed) = (self.spine(), self.run * self.build.trunk);
+            let (feet, done) = (&mut self.feet, self.gait.done);
+            gallop::step(feet, &self.build, &spine, done, over_ground / s, speed, way);
         } else {
             self.feet = gallop::rest(&self.build, &self.spine());
         }
         travelled
+    }
+
+    /// Runs on by a `step`, after which the nose is as far up or down the screen as
+    /// before. Says which way that was and how far the nose got over the ground.
+    fn run_on(&mut self, step: f32, dt: f32) -> (Vec2, Vec2) {
+        let s = self.settings.size;
+        let chest = (self.neck - self.back[0]).normalize_or(Vec2::NEG_Y);
+        let head = (self.nose - self.neck).normalize_or(chest);
+        let bend = chest.angle_to(head);
+        // Its nose has to get back to the cursor.
+        let back = (-self.run_aside / (25.0 * s)).clamp(-0.9, 0.9);
+        let mut left = head.angle_to(Vec2::new(back, self.run_down));
+        if left.abs() < 2.6 {
+            self.run_side = if left < 0.0 { -1.0 } else { 1.0 };
+        } else if left * self.run_side < 0.0 {
+            left += TAU * self.run_side;
+        }
+        let most = if self.runs() { RUN_LOOK * dt } else { 0.0 };
+        let limit = self.most_bend();
+        let look = (bend + left.clamp(-most, most)).clamp(-limit, limit);
+        let head = Vec2::from_angle(look).rotate(chest);
+        // It turns while its back is bent.
+        let push = 1.0 + 0.8 * look.sin().abs() * gallop::bent(self.gait.done + 0.06);
+        let neck = self.neck + head * step * push;
+        let nose = neck + head * self.build.head * s;
+        let got = nose - self.nose;
+        self.run_aside += got.x;
+        self.neck = neck;
+        for place in [&mut self.neck, &mut self.rump]
+            .into_iter()
+            .chain(&mut self.back)
+            .chain(&mut self.tail)
+        {
+            *place -= got;
+        }
+        (head, got)
     }
 
     /// The line of its back at size 1.0, seen from the tip of the nose.
@@ -550,22 +612,33 @@ impl Pet {
             -1.0
         };
         head = Vec2::from_angle(0.05 * side * pushed.max(0.0)).rotate(head);
-        if self.runs() {
-            // It does not wait to be pushed back, either, but looks where it wants to run.
-            let turn = head.angle_to(Vec2::Y * self.run_down) * ease(RUN_TURN, dt);
-            head = Vec2::from_angle(turn).rotate(head);
-        }
         self.neck = self.nose - head * self.build.head * s;
-        let body = (self.neck - self.rump).normalize_or(head);
 
-        let limit = MAX_BEND + (CURLED_BEND - MAX_BEND) * self.curl;
+        let limit = self.most_bend();
+        let link = self.build.trunk * s / LINKS as f32;
+        if self.gallop > 0.0 {
+            // Every link follows the one before it.
+            let (mut before, mut forward) = (self.neck, head);
+            for (i, joint) in self.back.iter_mut().chain([&mut self.rump]).enumerate() {
+                let most = if i == 0 {
+                    limit
+                } else {
+                    TRUNK_BEND * self.gallop
+                };
+                let bend = forward.angle_to((before - *joint).normalize_or(forward));
+                forward = Vec2::from_angle(bend.clamp(-most, most)).rotate(forward);
+                *joint = before - forward * link;
+                before = *joint;
+            }
+            return;
+        }
+        let body = (self.neck - self.rump).normalize_or(head);
         let mut bend = body.angle_to(head);
         if self.curl > 0.0 && self.mood() == Mood::Asleep {
             bend += (self.curl_side * CURLED_BEND - bend) * self.curl * ease(7.7, dt);
         }
         let body = Vec2::from_angle(-bend.clamp(-limit, limit)).rotate(head);
         self.rump = self.neck - body * self.build.trunk * s;
-        let link = self.build.trunk * s / LINKS as f32;
         for (i, joint) in self.back.iter_mut().enumerate() {
             *joint = self.neck - body * link * (i + 1) as f32;
         }
@@ -574,7 +647,7 @@ impl Pet {
     fn update_tail(&mut self, dt: f32) {
         let s = self.settings.size;
         let rump = self.rump;
-        let back = (rump - self.neck).normalize_or(Vec2::Y);
+        let back = (rump - self.back[LINKS - 2]).normalize_or(Vec2::Y);
         let side = back.perp();
         let resting = (1.0 - self.gait.going) * (1.0 - self.curl);
 
@@ -720,8 +793,9 @@ impl Pet {
             clock: self.clock,
             gait: self.gait,
             gallop: self.gallop,
-            effort: 0.6 + 0.4 * self.run.abs() / gallop::SPEED,
+            effort: 0.6 + 0.4 * self.run / gallop::SPEED,
             feet: self.feet,
+            aside: self.run_aside / self.settings.size,
 
             curl: self.curl,
             poke: self.poke_progress(),
@@ -749,6 +823,8 @@ pub(crate) struct Pose {
     pub gallop: f32,
     pub effort: f32,
     pub feet: gallop::Feet,
+    /// See [`Pet::run_aside`].
+    pub aside: f32,
     pub curl: f32,
     /// Progress from 0 to 1, where it stays when there is nothing to poke.
     pub poke: f32,

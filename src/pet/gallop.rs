@@ -13,6 +13,11 @@
 //!   turns by 40 to 51 degrees and is almost level when the hind feet leave the ground.
 //!   Only the rear of the back bends. It is bent the most just before the hind feet
 //!   land, and stretched the most just after they have left the ground.
+//! - Walter 2003 (doi:10.1242/jeb.00349) for turning round. A running mouse does not
+//!   change how many strides it takes, but its feet are on the ground for longer. It
+//!   turns by up to 53 degrees per stride while the back is bent, which is when the
+//!   forefeet are about to leave the ground and the hind feet have just landed.
+//!   That was in turns by 90 degrees. This mouse has to turn right round and gets to 78.
 //!
 //! Lengths are in logical pixels at size 1.0.
 

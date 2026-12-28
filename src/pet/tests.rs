@@ -340,6 +340,108 @@ fn it_runs_to_where_the_user_scrolls() {
     }
 }
 
+/// Runs down the screen and turns round after a second. Calls `check` for every frame
+/// since, with the time and with how far the feet that stand went on the ground. The
+/// page only moves up and down.
+fn turn_round(settings: Settings, mut check: impl FnMut(&Pet, f32, &[Vec2])) {
+    let here = Vec2::new(500.0, 500.0);
+    let dt = Duration::from_secs_f32(1.0 / 240.0);
+    let mut pet = Pet::new(settings, here);
+    for i in 0..480 {
+        let scroll = [Event::Scroll(if i < 240 { 1 } else { -1 })];
+        let (feet, aside) = (pet.feet, pet.run_aside);
+        pet.update(dt, here, if i % 60 == 0 { &scroll } else { &[] });
+        if i >= 240 {
+            let aside = Vec2::X * (pet.run_aside - aside);
+            let went: Vec<_> = (feet.iter().zip(&pet.feet))
+                .filter(|(a, b)| a.up == 0.0 && b.up == 0.0)
+                .map(|(a, b)| b.at - a.at + aside)
+                .collect();
+            check(&pet, (i - 239) as f32 * dt.as_secs_f32(), &went);
+        }
+    }
+}
+
+#[test]
+fn it_turns_round_on_feet_that_stand_still() {
+    for (head, plumpness) in [
+        (0.32, 0.5),
+        (0.28, 0.0),
+        (0.28, 1.0),
+        (0.45, 0.0),
+        (0.45, 1.0),
+    ] {
+        let settings = Settings {
+            head,
+            plumpness,
+            ..Settings::default()
+        };
+        let mut pairs = 0;
+        turn_round(settings, |_, time, slid| {
+            for slid in slid {
+                assert!(slid.x.abs() < 0.05, "{time}: {slid}, {settings:?}");
+            }
+            for two in slid.windows(2) {
+                pairs += 1;
+                assert!(
+                    two[0].distance(two[1]) < 0.05,
+                    "{time}: {two:?}, {settings:?}"
+                );
+            }
+        });
+        assert!(pairs > 50, "{pairs}");
+    }
+}
+
+#[test]
+fn its_head_turns_round_first_and_its_rump_last() {
+    let mut round = [0.0; 3];
+    let (mut farthest, mut back) = (0.0f32, 0.0);
+    turn_round(Settings::default(), |pet, time, _| {
+        let parts = [
+            pet.nose - pet.neck,
+            pet.neck - pet.back[0],
+            pet.back[LINKS - 2] - pet.rump,
+        ];
+        for (round, part) in round.iter_mut().zip(parts) {
+            if part.y > 0.0 {
+                *round = time;
+            }
+        }
+        farthest = farthest.max(pet.run_aside.abs());
+        if pet.run_aside.abs() > 4.0 {
+            back = time;
+        }
+    });
+    assert!(round.is_sorted(), "{round:?}");
+    // About three strides.
+    assert!((0.25..0.45).contains(&round[2]), "{round:?}");
+    // It cannot turn within its own length without leaving the cursor.
+    assert!(farthest < 24.0, "{farthest}");
+    assert!(back < 0.6, "{back}");
+}
+
+#[test]
+fn its_nose_does_not_stay_behind_when_the_pointer_moves_while_it_runs() {
+    let mut pet = pet(Role::Pointer);
+    let mut at = Vec2::new(500.0, 500.0);
+    let mut before = 0.0;
+    for i in 0..150 {
+        at.x += 2.5;
+        let scroll = [Event::Scroll(-1)];
+        let events = if i % 18 == 0 && i < 54 {
+            &scroll[..]
+        } else {
+            &[]
+        };
+        pet.update(FRAME, at, events);
+        assert!((pet.run_aside - before).abs() < 4.0, "it jumps");
+        before = pet.run_aside;
+        assert!(i < 20 || before.abs() < 6.0, "{i}: {before}");
+    }
+    assert_eq!(before, 0.0);
+}
+
 #[test]
 fn it_stops_running_on_the_spot_when_the_pointer_moves_on() {
     let mut pet = pet(Role::Pointer);
@@ -347,7 +449,7 @@ fn it_stops_running_on_the_spot_when_the_pointer_moves_on() {
     // This is about where it looks to.
     pet.update(FRAME, here, &[Event::Scroll(-1)]);
     run(&mut pet, 0.3, here);
-    assert!(pet.run.abs() > gallop::SPEED * 0.9);
+    assert!(pet.run > gallop::SPEED * 0.9);
     for i in 0..20 {
         pet.update(FRAME, here + Vec2::X * 10.0 * i as f32, &[]);
     }
