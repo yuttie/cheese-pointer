@@ -1,0 +1,95 @@
+# Pushing a tag such as v0.1.0 builds the archives and publishes them as a release.
+# Started by hand, it only builds them; they are attached to the run then.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # Linked statically, it runs whatever C library a distribution has.
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            program: cheese-pointer
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            program: cheese-pointer.exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Without it, the program for Windows needs the Visual C++ Redistributable.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+      - name: Compare the tag with the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(cargo pkgid | sed 's/.*[#@]//')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but the version is $version."
+            exit 1
+          fi
+      - run: cargo test --locked --target ${{ matrix.target }}
+      - run: cargo build --locked --release --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/${{ matrix.program }}
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - run: cargo install --locked cargo-about@0.9.3 --features cli
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
+          path: programs
+      - run: .github/package.sh programs dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archives
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: archives
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
