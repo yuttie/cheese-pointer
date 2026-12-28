@@ -82,6 +82,8 @@ const RUN_ON: f32 = 0.65;
 const RUN_LOOK: f32 = 11.0;
 /// How much of its speed is left when it has to turn round completely.
 const RUN_TURN: f32 = 0.2;
+/// How far beside the cursor its nose gets at most, however often the user scrolls back.
+const MAX_ASIDE: f32 = 50.0;
 /// A nose faster than this, in ground pixels per second, has something else to do.
 const RUN_ESCAPE: f32 = 320.0;
 
@@ -583,7 +585,7 @@ impl Pet {
         let neck = self.neck + head * step * push;
         let nose = neck + head * self.build.head * s;
         let got = nose - self.nose;
-        self.run_aside += got.x;
+        self.run_aside = (self.run_aside + got.x).clamp(-MAX_ASIDE * s, MAX_ASIDE * s);
         self.neck = neck;
         for place in [&mut self.neck, &mut self.rump]
             .into_iter()

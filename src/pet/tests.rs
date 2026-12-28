@@ -580,3 +580,20 @@ fn it_turns_round_the_way_that_the_pointer_already_pulls_it() {
         }
     }
 }
+
+#[test]
+fn its_nose_stays_near_the_cursor_however_often_the_user_scrolls_back() {
+    for heading in [0.0, 180.0] {
+        let mut pet = pet(Role::Pointer);
+        let way = Vec2::from_angle(f32::to_radians(heading)) * 5.0;
+        for i in 0..60 {
+            pet.update(FRAME, way * i as f32, &[]);
+        }
+        for i in 0..300 {
+            let scroll = [Event::Scroll(if i % 2 == 0 { 1 } else { -1 })];
+            pet.update(FRAME, way * 59.0, &scroll);
+            let aside = pet.pose().aside;
+            assert!(aside.abs() < 50.1, "{aside}, {i}, {heading}");
+        }
+    }
+}
