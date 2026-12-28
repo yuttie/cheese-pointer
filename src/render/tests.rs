@@ -139,16 +139,23 @@ fn the_nose_stays_in_sight_when_it_sleeps() {
             pet.update(FRAME, way * i.min(40) as f32 * 4.0, &[]);
         }
         assert!(pet.pose().curl > 0.9);
-        let seen = is_nose_in_the_middle(&picture(&pet, 2.0));
+        let nose = crate::camera::to_screen(pet.pose().aside);
+        assert!(nose.length() > 8.0, "it is still at the cursor");
+        let seen = is_nose_at(&picture(&pet, 2.0), nose * 2.0);
         assert!(seen, "the nose is hidden, heading {heading}");
     }
 }
 
 fn is_nose_in_the_middle(pixmap: &Pixmap) -> bool {
-    let middle = pixmap.width() as i32 / 2;
+    is_nose_at(pixmap, Vec2::ZERO)
+}
+
+/// Whether the nose is so many pixels from the middle.
+fn is_nose_at(pixmap: &Pixmap, place: Vec2) -> bool {
+    let middle = place.as_ivec2() + pixmap.width() as i32 / 2;
     (-6..=6).any(|x| {
         (-6..=6).any(|y| {
-            let pixel = pixmap.pixel((middle + x) as u32, (middle + y) as u32);
+            let pixel = pixmap.pixel((middle.x + x) as u32, (middle.y + y) as u32);
             let color = pixel.unwrap().demultiply();
             color.red() > color.green().saturating_add(60)
         })
@@ -412,12 +419,9 @@ fn fastest_foreleg(settings: Settings, at: f32, speed: f32, events: &[Event]) ->
 fn its_forepaws_do_not_jump_to_its_face_and_back() {
     let click = [Event::Press(Button::Left), Event::Release(Button::Left)];
     for settings in builds() {
-        // Long enough to groom twice.
-        let alone = fastest_foreleg(settings, 16.9, 0.0, &[]);
+        // Long enough to groom twice and to fall asleep.
+        let alone = fastest_foreleg(settings, 21.0, 0.0, &[]);
         assert!(alone < 1.2, "{alone}, {settings:?}");
-        // It takes a few steps before it lies down.
-        let walking = fastest_foreleg(settings, 21.0, 0.0, &[]);
-        assert!(walking < 3.5, "{walking}, {settings:?}");
 
         // Whatever makes it stop is no faster than when it was not grooming.
         for (speed, events) in [(1.0, &[][..]), (0.0, &click)] {
@@ -815,4 +819,35 @@ fn a_contour_parts_two_limbs_but_not_the_pieces_of_one() {
     // A steep one that comes towards the viewer.
     let steep = [-6.0, -3.0, 0.0, 3.0, 6.0].map(|x| ball(x, 6.0 * x, 10.0));
     assert_eq!(red(&[&steep], -14..14), 0);
+}
+
+#[test]
+fn a_z_is_drawn_where_it_is_however_far_the_nose_is_from_the_cursor() {
+    const SCALE: f32 = 4.0;
+    let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
+    let cursor = Vec2::X * -200.0;
+    for i in 0..60 {
+        pet.update(FRAME, cursor * i as f32 / 60.0, &[]);
+    }
+    while pet.particles().is_empty() {
+        pet.update(FRAME, cursor, &[]);
+    }
+    assert!(pet.pose().aside.x.abs() > 8.0, "it is still at the cursor");
+    for _ in 0..10 {
+        let z = &pet.particles()[0];
+        let picture = picture(&pet, SCALE);
+        // Its rim is the only thing that is white.
+        let white = |x: u32, y: u32| {
+            let color = picture.pixel(x, y).unwrap().demultiply();
+            let dark = color.red().min(color.green()).min(color.blue());
+            color.alpha() > 200 && dark > 244
+        };
+        let side = picture.width();
+        let mut columns = (0..side).filter(|x| (0..side).any(|y| white(*x, y)));
+        let first = columns.next().expect("there is a Z");
+        let middle = (first + columns.next_back().unwrap()) as f32 / 2.0;
+        let off = middle / SCALE - pet.reach().ceil() + cursor.x - z.at.x;
+        assert!(off.abs() < 1.0, "it is drawn {off} aside");
+        pet.update(FRAME, cursor, &[]);
+    }
 }

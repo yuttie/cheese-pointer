@@ -1,25 +1,22 @@
 //! How it lies down to sleep.
 //!
 //! The movements are from the videos that come with Pilorz et al. 2016
-//! (doi:10.1371/journal.pbio.1002482), which show mice from above that go to sleep. A
-//! mouse takes a few steps until it likes the place. Then its rump stays where it is, and
-//! the head goes round to the flank within half a second, followed by the neck and the
-//! chest. In the next seconds, it curls up a little more. The tail lies on the side of the
-//! face.
+//! (doi:10.1371/journal.pbio.1002482), which show mice from above that go to sleep. The
+//! rump of a mouse stays where it is, and the head goes round to the flank within half a
+//! second, followed by the neck and the chest. In the next seconds, it curls up a little
+//! more. The tail lies on the side of the face.
 //!
-//! Its nose has to be at the cursor in the end. That is what the steps are for: they take
-//! it just as far ahead as the head comes back.
+//! That takes the nose away from the cursor. When it wakes up, only the head goes back, so
+//! the nose gets back there as well.
 
 use super::spine::LINKS;
 use super::{CURLED_BEND, smooth};
 use glam::Vec2;
 
 /// How long all of it takes, in seconds.
-pub const TIME: f32 = 4.0;
-/// How long it walks.
-pub const WALK: f32 = 1.2;
+pub const TIME: f32 = 3.2;
 /// When the head begins to turn, and how much later each part behind it does.
-const TUCK: f32 = 1.1;
+const TUCK: f32 = 0.25;
 const LATER: f32 = 0.15;
 /// How far each joint of the back is turned to the side when it sleeps, in radians. The
 /// first is the one closest to the rump, and the last is the neck.
@@ -60,68 +57,40 @@ impl Chain {
     }
 }
 
-/// Places are seen from where its nose was when it stood.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Nap {
-    from: Chain,
-    to: Chain,
+    /// How far each joint was turned when it stood.
+    pub stood: [f32; LINKS],
     /// The side to which it curls up, as a factor.
     pub side: f32,
     pub time: f32,
+    /// How much of the way back to the cursor is left for the head when it gets up. The
+    /// cursor takes the whole body along if it moves.
+    pub left: f32,
 }
 
 impl Nap {
-    /// If it `walks`, the nose comes back to where it is. Otherwise, the rump stays there.
-    pub fn new(from: Chain, side: f32, walks: bool, link: f32, head: f32) -> Self {
-        let mut to = Chain {
-            bends: CURLED.map(|bend| side * bend),
-            ..from
-        };
-        if walks {
-            // It turns while it walks, by as much as lets it go straight ahead all the way
-            // and never sideways.
-            for _ in 0..8 {
-                let nose = to.joints(link, head)[LINKS + 1];
-                to.rump -= nose;
-                let turn = 2.0 * from.forward.angle_to(to.rump - from.rump);
-                to.forward = Vec2::from_angle(turn.clamp(-1.2, 1.2)).rotate(from.forward);
-            }
-            to.rump -= to.joints(link, head)[LINKS + 1];
-        }
+    pub fn new(stood: [f32; LINKS], side: f32) -> Self {
         Self {
-            from,
-            to,
+            stood,
             side,
             time: 0.0,
+            left: 1.0,
         }
     }
 
     /// How far it has lain down, from 0 to 1.
     pub fn curl(&self) -> f32 {
-        smooth((self.time - 0.8 * TUCK) / 1.2)
+        smooth(self.time / 1.2)
     }
 
-    pub fn chain(&self) -> Chain {
-        let (from, to) = (&self.from, &self.to);
-        let walked = smooth(self.time / WALK);
-        // A curve that begins and ends in the directions of the two.
-        let way = to.rump - from.rump;
-        let (start, end) = (from.forward * way.length(), to.forward * way.length());
-        let t = walked;
-        let rump = from.rump + way * t * t * (3.0 - 2.0 * t) + start * t * (1.0 - t).powi(2)
-            - end * t * t * (1.0 - t);
-        let ahead = way * 6.0 * t * (1.0 - t)
-            + start * (1.0 - t) * (1.0 - 3.0 * t)
-            + end * t * (3.0 * t - 2.0);
-        Chain {
-            rump,
-            forward: ahead.normalize_or(from.forward),
-            bends: std::array::from_fn(|i| {
-                let since = self.time - TUCK - LATER * (LINKS - 1 - i) as f32;
-                // Most of it at once and the rest little by little.
-                let tucked = 0.75 * smooth(since / 0.6) + 0.25 * smooth(since / 2.4);
-                from.bends[i] * (1.0 - walked) + to.bends[i] * tucked
-            }),
-        }
+    /// How far each joint is turned.
+    pub fn bends(&self) -> [f32; LINKS] {
+        std::array::from_fn(|i| {
+            let since = self.time - TUCK - LATER * (LINKS - 1 - i) as f32;
+            // Most of it at once and the rest little by little.
+            let tucked = 0.75 * smooth(since / 0.6) + 0.25 * smooth(since / 2.4);
+            self.stood[i] + (self.side * CURLED[i] - self.stood[i]) * tucked
+        })
     }
 }
