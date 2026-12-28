@@ -20,10 +20,10 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DispatchMessageW, GA_ROOT, GW_HWNDPREV, GetAncestor, GetWindow, HWND_TOPMOST,
-    MSG, PM_REMOVE, PeekMessageW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_CLOSE, WM_DPICHANGED,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WindowFromPoint,
+    IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_CLOSE,
+    WM_DPICHANGED, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WindowFromPoint,
 };
 
 /// The number of dots per inch that Windows calls a scale of 100 %.
@@ -32,6 +32,10 @@ const PLAIN_DPI: f32 = 96.0;
 /// How often to get back above other windows that also want to be above all others,
 /// should they have got there without being noticed.
 const RAISE: Duration = Duration::from_secs(1);
+
+/// How long to put up with a window that has got in front of ours right after we were.
+/// If it wants to be there as much as we do, the two must not keep the computer busy.
+const TRUCE: Duration = Duration::from_millis(5);
 
 /// How many physical pixels a logical one has on the display at, or closest to, a
 /// physical position.
@@ -49,14 +53,15 @@ pub fn scale_at(at: Vec2) -> f32 {
     }
 }
 
-/// Whether there is something at a physical position that no window of ours can get in
-/// front of, such as the start menu.
+/// The layer of the windows of ordinary programs, no matter how they are ordered there.
+const LOWEST_LAYER: u32 = 1;
+
+/// Windows has several layers of windows, and those in the higher ones, such as the start
+/// menu, are always in front of those in the lower ones. The taskbar changes between them.
 ///
-/// Windows has several layers of windows. Those of ordinary programs are all in the
-/// lowest, no matter how they are ordered there. The function that tells the layer has
-/// always been there since Windows 8, but Microsoft does not document it, so we have to
-/// do without it should it ever go away.
-pub fn is_covered(at: Vec2) -> bool {
+/// The function that tells the layer has always been there since Windows 8, but Microsoft
+/// does not document it. Should it ever go away, all windows count as ordinary ones.
+fn layer(window: HWND) -> u32 {
     type GetWindowBand = unsafe extern "system" fn(HWND, *mut u32) -> i32;
     static LAYER_OF: LazyLock<Option<GetWindowBand>> = LazyLock::new(|| unsafe {
         let library = GetModuleHandleW(wide("user32.dll").as_ptr());
@@ -66,18 +71,11 @@ pub fn is_covered(at: Vec2) -> bool {
             GetWindowBand,
         >(function))
     });
-    const LOWEST: u32 = 1;
-
-    let Some(layer_of) = *LAYER_OF else {
-        return false;
-    };
-    let at = at.floor().as_ivec2();
-    let mut layer = 0;
-    unsafe {
-        // It looks through our own windows, as clicks do.
-        let window = GetAncestor(WindowFromPoint(POINT { x: at.x, y: at.y }), GA_ROOT);
-        layer_of(window, &mut layer) != 0 && layer > LOWEST
+    let mut layer = LOWEST_LAYER;
+    if let Some(layer_of) = *LAYER_OF {
+        unsafe { layer_of(window, &mut layer) };
     }
+    layer
 }
 
 /// Handles everything that Windows has sent to the windows of this thread.
@@ -95,9 +93,8 @@ pub struct Overlay {
     mouse: Sprite,
     /// Above the mouse, if there is any.
     cheese: Option<Sprite>,
-    /// The window that was above the pet even after it had been brought to the front,
-    /// and when that was. `None` while it is hidden.
-    raised: Option<(HWND, Instant)>,
+    /// When the pet was last brought to the front. `None` while it is hidden.
+    raised: Option<Instant>,
 }
 
 impl Overlay {
@@ -139,28 +136,45 @@ impl Overlay {
     }
 
     fn come_to_front(&mut self) {
-        let above = self.above();
-        let raised =
-            (self.raised).is_some_and(|(before, at)| before == above && at.elapsed() < RAISE);
-        if !raised {
-            self.raised = Some((self.raise(), Instant::now()));
+        // There is no point in remembering what could not be passed before. The taskbar can
+        // be in a higher layer for a while when it is used, and stays in front of us when it
+        // is back, without any change in the order that we could notice.
+        let due = match self.raised {
+            Some(at) if at.elapsed() < TRUCE => false,
+            Some(at) if at.elapsed() < RAISE => self.is_behind(),
+            _ => true,
+        };
+        if due {
+            self.put_in_front();
+            self.raised = Some(Instant::now());
         }
     }
 
-    /// Brings the pet to the front, and returns the window that is above it even so.
-    fn raise(&self) -> HWND {
-        self.put_in_front();
-        let mut above = self.above();
-        // Another window may have come to the front at the same time, and must not be
-        // taken for one that always stays there.
-        for _ in 0..3 {
-            self.put_in_front();
-            let before = std::mem::replace(&mut above, self.above());
-            if above == before {
-                break;
-            }
-        }
-        above
+    /// Whether there is a window in front of ours that does not have to be there.
+    fn is_behind(&self) -> bool {
+        self.in_front()
+            .any(|w| unsafe { IsWindowVisible(w) } != 0 && layer(w) <= LOWEST_LAYER)
+    }
+
+    /// Whether another window is in front of ours at a physical position, now that ours
+    /// are as far in front as they get.
+    pub fn is_covered(&self, at: Vec2) -> bool {
+        let at = at.floor().as_ivec2();
+        // It looks through our own windows, as clicks do.
+        let window = unsafe { GetAncestor(WindowFromPoint(POINT { x: at.x, y: at.y }), GA_ROOT) };
+        !window.is_null() && (layer(window) > LOWEST_LAYER || self.in_front().any(|w| w == window))
+    }
+
+    /// The windows of others that are in front of any of ours, visible or not.
+    fn in_front(&self) -> impl Iterator<Item = HWND> {
+        /// More than there are. The order may change while we go through it, which must
+        /// not keep us going around in circles.
+        const LIMIT: usize = 1000;
+        let next = |window: &HWND| Some(unsafe { GetWindow(*window, GW_HWNDPREV) });
+        std::iter::successors(Some(self.mouse.window), next)
+            .take(LIMIT)
+            .take_while(|w| !w.is_null())
+            .filter(|&w| self.sprites().all(|s| s.window != w))
     }
 
     fn put_in_front(&self) {
@@ -170,11 +184,6 @@ impl Overlay {
             sprite.put_below(place);
             place = sprite.window;
         }
-    }
-
-    /// The window directly above all of ours, if any.
-    fn above(&self) -> HWND {
-        (self.sprites().next()).map_or(null_mut(), Sprite::above)
     }
 
     /// From the top to the bottom.
@@ -241,11 +250,6 @@ impl Sprite {
             )
         };
         check(updated != 0, "cannot show a picture")
-    }
-
-    /// The window directly above this one, if any.
-    fn above(&self) -> HWND {
-        unsafe { GetWindow(self.window, GW_HWNDPREV) }
     }
 
     /// Puts it directly below another window, or in front of all with `HWND_TOPMOST`,

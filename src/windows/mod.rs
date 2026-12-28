@@ -266,9 +266,11 @@ impl App {
                 result?;
             }
             self.drawn = Some(now);
+        } else {
+            self.overlay.stay_in_front();
         }
         // Wherever the pet cannot be seen, the user needs the cursor.
-        self.conceal(self.shown && cursor.is_some_and(|at| !overlay::is_covered(at)));
+        self.conceal(self.shown && cursor.is_some_and(|at| !self.overlay.is_covered(at)));
         Ok(())
     }
 
