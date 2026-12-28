@@ -60,6 +60,47 @@ fn a_warp_across_monitors_does_not_tear_it_apart() {
 }
 
 #[test]
+fn a_shift_changes_nothing_but_the_place() {
+    let by = Vec2::new(-640.0, 256.0);
+    // Everything that has a place: a chase, a drag and crumbs.
+    let play = |shifted: bool| {
+        let mut pet = pet(Role::Companion);
+        let mut offset = Vec2::ZERO;
+        for i in 0..60 {
+            if i == 45 && shifted {
+                pet.shift(by);
+                offset = by;
+            }
+            let events: &[Event] = match i {
+                5 | 41 => &[Event::Press(Button::Left)],
+                38 => &[Event::Release(Button::Left)],
+                _ => &[],
+            };
+            let cursor = Vec2::new(500.0 + 8.0 * i as f32, 500.0 + 3.0 * i as f32);
+            pet.update(FRAME, cursor + offset, events);
+        }
+        pet
+    };
+    let (stayed, shifted) = (play(false), play(true));
+    assert!(stayed.is_carrying() && !stayed.particles().is_empty());
+    assert_eq!(shifted.is_carrying(), stayed.is_carrying());
+    assert!((shifted.speed - stayed.speed).abs() < 0.1);
+
+    let near = |a: Vec2, b: Vec2| assert!(a.distance(b) < 0.05, "{a} is not at {b}");
+    let on_ground = camera::to_ground(by);
+    near(shifted.tip(), stayed.tip() + by);
+    near(shifted.neck, stayed.neck + on_ground);
+    near(shifted.rump, stayed.rump + on_ground);
+    for (a, b) in shifted.tail.iter().zip(&stayed.tail) {
+        near(*a, *b + on_ground);
+    }
+    assert_eq!(shifted.particles().len(), stayed.particles().len());
+    for (a, b) in shifted.particles().iter().zip(stayed.particles()) {
+        near(a.at.truncate(), b.at.truncate() + on_ground);
+    }
+}
+
+#[test]
 fn the_body_trails_behind_the_direction_of_travel() {
     let mut pet = pet(Role::Pointer);
     for i in 0..120 {

@@ -10,9 +10,8 @@ use std::time::Duration;
 
 /// Turns your mouse pointer into an actual mouse.
 ///
-/// Options given here override ~/.config/cheese-pointer/config.toml, which accepts
-/// the same names: size, head, plumpness, fur, wheel, stand, sleep_after, follow and
-/// cheese.
+/// Options given here override the configuration file, which accepts the same names:
+/// size, head, plumpness, fur, wheel, stand, sleep_after, follow and cheese.
 #[derive(Parser, Debug, Default)]
 #[command(version)]
 pub struct Args {
@@ -55,10 +54,15 @@ pub struct Args {
     #[arg(long)]
     cheese: bool,
 
-    /// Read this configuration file instead of the default one
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", help = CONFIG_HELP)]
     config: Option<PathBuf>,
 }
+
+const CONFIG_HELP: &str = if cfg!(windows) {
+    r"Read this configuration file instead of %APPDATA%\cheese-pointer\config.toml"
+} else {
+    "Read this configuration file instead of ~/.config/cheese-pointer/config.toml"
+};
 
 #[derive(Deserialize, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -94,10 +98,15 @@ impl Config {
 }
 
 fn default_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| Some(std::env::home_dir()?.join(".config")))?;
+    let absolute = |name| {
+        let path = PathBuf::from(std::env::var_os(name)?);
+        path.is_absolute().then_some(path)
+    };
+    let base = if cfg!(windows) {
+        absolute("APPDATA")?
+    } else {
+        absolute("XDG_CONFIG_HOME").or_else(|| Some(std::env::home_dir()?.join(".config")))?
+    };
     Some(base.join("cheese-pointer/config.toml"))
 }
 
