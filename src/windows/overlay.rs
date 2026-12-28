@@ -1,12 +1,13 @@
 //! The windows that the pet is shown in.
 
-use super::{NAME, check, create_window};
+use super::{NAME, check, create_window, wide};
 use anyhow::{Context, Result};
 use cheese_pointer::pet::Pet;
 use cheese_pointer::render::{self, Look};
 use glam::{IVec2, Vec2};
 use std::ffi::c_void;
 use std::ptr::null_mut;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use tiny_skia::PixmapMut;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
@@ -15,12 +16,14 @@ use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC,
     HGDIOBJ, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, SelectObject,
 };
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DispatchMessageW, GW_HWNDPREV, GetWindow, HWND_TOPMOST, MSG, PM_REMOVE,
-    PeekMessageW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
-    ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_CLOSE, WM_DPICHANGED, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    DefWindowProcW, DispatchMessageW, GA_ROOT, GW_HWNDPREV, GetAncestor, GetWindow, HWND_TOPMOST,
+    MSG, PM_REMOVE, PeekMessageW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_CLOSE, WM_DPICHANGED,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WindowFromPoint,
 };
 
 /// The number of dots per inch that Windows calls a scale of 100 %.
@@ -43,6 +46,37 @@ pub fn scale_at(at: Vec2) -> f32 {
         1.0
     } else {
         x as f32 / PLAIN_DPI
+    }
+}
+
+/// Whether there is something at a physical position that no window of ours can get in
+/// front of, such as the start menu.
+///
+/// Windows has several layers of windows. Those of ordinary programs are all in the
+/// lowest, no matter how they are ordered there. The function that tells the layer has
+/// always been there since Windows 8, but Microsoft does not document it, so we have to
+/// do without it should it ever go away.
+pub fn is_covered(at: Vec2) -> bool {
+    type GetWindowBand = unsafe extern "system" fn(HWND, *mut u32) -> i32;
+    static LAYER_OF: LazyLock<Option<GetWindowBand>> = LazyLock::new(|| unsafe {
+        let library = GetModuleHandleW(wide("user32.dll").as_ptr());
+        let function = GetProcAddress(library, c"GetWindowBand".as_ptr().cast())?;
+        Some(std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            GetWindowBand,
+        >(function))
+    });
+    const LOWEST: u32 = 1;
+
+    let Some(layer_of) = *LAYER_OF else {
+        return false;
+    };
+    let at = at.floor().as_ivec2();
+    let mut layer = 0;
+    unsafe {
+        // It looks through our own windows, as clicks do.
+        let window = GetAncestor(WindowFromPoint(POINT { x: at.x, y: at.y }), GA_ROOT);
+        layer_of(window, &mut layer) != 0 && layer > LOWEST
     }
 }
 

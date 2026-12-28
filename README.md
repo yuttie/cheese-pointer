@@ -18,8 +18,6 @@ corners and trails its tail.
 | scroll | runs in a wheel, down the page or up |
 | do nothing | grooms itself, then curls up and sleeps |
 
-On Windows it does not replace the pointer yet, but runs after it.
-
 ## Requirements
 
 ### Linux
@@ -34,8 +32,9 @@ other compositors are not supported.
 
 ### Windows
 
-Windows 10, version 1703 or later, or Windows 11, on a 64-bit PC. So far it has been
-tried on one such PC and under Wine.
+Windows 10, version 1703 or later, or Windows 11, on a 64-bit PC. So far, only
+running after the cursor (`follow`) has been tried on such a PC, and the rest under
+Wine.
 
 ## Use
 
@@ -83,14 +82,22 @@ follow = false     # true: keep the normal cursor, the mouse runs after it
 cheese = false     # true: the cursor is a piece of cheese, the mouse runs after it
 ```
 
-On Windows, `follow` is always on and `cheese` is not available.
+On Windows, `cheese` is not available yet.
 
-## What it does to your Hyprland session
+## What it does to your session
+
+### Hyprland
 
 While it runs, cheese-pointer sets `cursor.invisible` and adds binds for the
 mouse buttons and the wheel that only report them and let them through to the
 windows. All of it is undone on exit. Should cheese-pointer be killed, Hyprland
 notices that its overlay has gone and undoes it by itself.
+
+### Windows
+
+While it runs without `follow`, cheese-pointer hides the cursor with the Magnification
+API, which is made for screen magnifiers. That ends along with the program, even if it
+is killed. It changes no settings of Windows.
 
 ## Limitations
 
@@ -104,12 +111,12 @@ notices that its overlay has gone and undoes it by itself.
 
 On Windows also:
 
-- The normal cursor always stays, as there is no documented way to hide it
-  everywhere.
+- No ordinary program can show anything above the start menu and some other parts of
+  Windows. The normal cursor comes back while you point at them.
 - Windows may not tell cheese-pointer about clicks in programs that run as
   administrator.
-- The mouse is not shown above games that have the screen to themselves, nor on the
-  lock screen.
+- The mouse is not shown above games that have the screen to themselves. Pause it if
+  you miss the cursor there.
 
 ## Code
 

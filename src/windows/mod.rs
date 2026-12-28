@@ -6,6 +6,7 @@
 //! Windows has no logical space that spans all displays, so positions are physical
 //! pixels here. The pet gets them divided by the scale of the display that it is on.
 
+mod concealer;
 mod listener;
 mod overlay;
 mod tray;
@@ -15,6 +16,7 @@ use anyhow::{Context, Result, bail};
 use cheese_pointer::pet::{Event, Pet, Role};
 use cheese_pointer::render::Look;
 use clap::Parser;
+use concealer::Concealer;
 use glam::Vec2;
 use listener::{Listener, Notice};
 use overlay::Overlay;
@@ -49,6 +51,8 @@ pub fn main() -> ExitCode {
     // properties of the program, and then that is what they want.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     std::panic::set_hook(Box::new(|panic| {
+        // The user needs it to close the message.
+        concealer::show();
         show(&format!("This is a bug. {panic}"), MB_ICONERROR);
     }));
 
@@ -137,15 +141,12 @@ fn create_window(name: &str, style: WINDOW_EX_STYLE, answer: WNDPROC) -> Result<
     Ok(window)
 }
 
-fn run(mut config: Config) -> Result<()> {
+fn run(config: Config) -> Result<()> {
     claim_instance()?;
-    config.settings.role = match config.settings.role {
-        Role::CheeseHunter => {
-            bail!("The cursor cannot be hidden on Windows yet, so it cannot be cheese either.")
-        },
-        // For the same reason, the nose cannot take its place.
-        Role::Pointer | Role::Companion => Role::Companion,
-    };
+    let role = config.settings.role;
+    if role == Role::CheeseHunter {
+        bail!("The cursor cannot be cheese on Windows yet.");
+    }
     let cursor = cursor().unwrap_or_default();
     let scale = overlay::scale_at(cursor);
     let mut app = App {
@@ -156,7 +157,10 @@ fn run(mut config: Config) -> Result<()> {
         scale,
         updated: Instant::now(),
         drawn: None,
+        shown: false,
         listener: Listener::start(config.look)?,
+        // Last, so that nothing keeps the user waiting without a cursor.
+        concealer: (role != Role::Companion).then(Concealer::new).transpose()?,
         inputs: Vec::new(),
         paused: false,
         ended: false,
@@ -203,7 +207,11 @@ struct App {
     scale: f32,
     updated: Instant,
     drawn: Option<Instant>,
+    /// Whether the last picture has made it to the screen.
+    shown: bool,
     listener: Listener,
+    /// `None` if the cursor is to stay.
+    concealer: Option<Concealer>,
     /// What the pet does not know of yet.
     inputs: Vec<Event>,
     paused: bool,
@@ -220,9 +228,11 @@ impl App {
             self.notice(notice);
         }
         if self.paused {
+            self.conceal(false);
             return Ok(());
         }
-        self.cursor = cursor().unwrap_or(self.cursor);
+        let cursor = cursor();
+        self.cursor = cursor.unwrap_or(self.cursor);
         self.adapt_scale();
         self.pet
             .update(elapsed, self.cursor / self.scale, &self.inputs);
@@ -234,13 +244,24 @@ impl App {
         };
         if due {
             let result = self.overlay.draw(&self.pet, &self.look, self.scale);
+            self.shown = result.is_ok();
             // What has worked before will work again, once the display is back.
             if self.drawn.is_none() {
                 result?;
             }
             self.drawn = Some(now);
         }
+        // Wherever the pet cannot be seen, the user needs the cursor.
+        self.conceal(self.shown && cursor.is_some_and(|at| !overlay::is_covered(at)));
         Ok(())
+    }
+
+    fn conceal(&mut self, hidden: bool) {
+        match &mut self.concealer {
+            Some(concealer) if hidden => concealer.hide(),
+            Some(concealer) => concealer.show(),
+            None => {},
+        }
     }
 
     /// Keeps the mouse where it is when the scale there is another than before.
@@ -262,6 +283,7 @@ impl App {
                 self.inputs.clear();
                 if paused {
                     self.overlay.hide();
+                    self.shown = false;
                 }
             },
             Notice::Quit => self.ended = true,
