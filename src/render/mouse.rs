@@ -12,7 +12,7 @@ use super::sculpt::{Ball, Corner, Flesh, Rgb, Sculpt, Tint, mix};
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project, seen_at};
 use crate::pet::pratfall::{self, LANDED, Posture, SEATED, tail_swing};
-use crate::pet::{Build, POKE, POKED, Pet, Pose, TAIL_JOINTS, smooth};
+use crate::pet::{Build, HIPS, POKE, POKED, Pet, Pose, Spine, TAIL_JOINTS, smooth};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
@@ -34,8 +34,7 @@ const TRUNK: [(f32, f32, f32); 7] = [
     (1.0, 3.6, 2.0),
 ];
 
-/// Where the hip joints are along the trunk, and how high.
-const HIPS: f32 = 0.72;
+/// How high the hip joints are.
 const HIP_HEIGHT: f32 = 6.6;
 
 /// How long the bones of a foreleg and of a hind leg are: from the shoulder to the
@@ -179,47 +178,13 @@ fn seat(build: &Build, back: &Back<{ TRUNK.len() }>) -> Vec2 {
         .expect("the trunk has parts")
 }
 
-/// The line from the nose over the neck to the rump, as seen from above.
-#[derive(Clone, Copy)]
-struct Spine {
-    head: Facing,
-    body: Facing,
-}
-
-impl Spine {
-    /// A point that is `behind` the tip of the nose and `back` from the neck, which
-    /// is negative ahead of it.
-    fn point(&self, behind: f32, back: f32, side: f32) -> Vec2 {
-        /// Within this distance of the neck, the spine is curved.
-        const CURVE: f32 = 7.0;
-        let Self { head, body } = self;
-        let t = (back + CURVE) / (2.0 * CURVE);
-        let (at, forward) = if t <= 0.0 {
-            (head.at - head.forward * behind, head.forward)
-        } else if t >= 1.0 {
-            (body.at - body.forward * back, body.forward)
-        } else {
-            // A Bézier curve whose control point is the neck.
-            let from = body.at + head.forward * CURVE;
-            let to = body.at - body.forward * CURVE;
-            let at = from.lerp(body.at, t).lerp(body.at.lerp(to, t), t);
-            (
-                at,
-                head.forward
-                    .lerp(body.forward, t)
-                    .normalize_or(head.forward),
-            )
-        };
-        at + forward.perp() * side
-    }
-}
-
 pub struct Model {
     /// The hot spot: the tip of the nose, except while it pokes at something.
     pub nose: Vec3,
     build: Build,
     /// The size of the head compared to its description.
     head_scale: f32,
+    head: Facing,
     spine: Spine,
     tail: Tail,
     /// How much the trunk is flattened by lying down.
@@ -297,10 +262,6 @@ impl Model {
             at: Vec2::ZERO,
             forward,
         };
-        let body = Facing {
-            at: place(pet.neck),
-            forward: (pet.neck - pet.rump).normalize_or(forward),
-        };
         // How far it looks up the screen.
         let away = (-head.forward.y).max(0.0);
         let posture = pratfall::posture(pose.pratfall);
@@ -308,7 +269,8 @@ impl Model {
             nose: Vec3::ZERO,
             build,
             head_scale: build.head / HEAD_LENGTH,
-            spine: Spine { head, body },
+            head,
+            spine: pet.spine(),
             tail: [Vec3::ZERO; TAIL_JOINTS],
             poke: poke(0.0, 0.0, 0.0),
             lean: Vec3::ZERO,
@@ -402,9 +364,15 @@ impl Model {
     /// The same for something that does not move along with the back.
     fn stand(&self, behind: f32, side: f32, up: f32) -> Vec3 {
         self.spine
-            .point(behind, behind - self.build.head, side)
+            .point(behind - self.build.head, side)
             .extend(up * self.squat)
             + self.gone.extend(0.0)
+    }
+
+    /// Where the trunk is `along` the way from the neck to the rump, and where it points.
+    fn facing(&self, along: f32) -> Facing {
+        let (at, forward) = self.spine.at(along * self.build.trunk);
+        Facing { at, forward }
     }
 
     /// How far a poke moves the trunk, from 0 at the neck to 1 at the root of the
@@ -429,7 +397,7 @@ impl Model {
         // Sitting, it turns around the neck instead.
         let point = Vec2::from_angle(self.posture.head).rotate(point - neck) + neck;
         let ahead = point.x - nose.x + self.poke.ahead;
-        let place = (self.spine.head).point(ahead, side, up + point.y);
+        let place = self.head.point(ahead, side, up + point.y);
         place + self.raised + self.gone.extend(0.0)
     }
 
@@ -490,10 +458,7 @@ impl Model {
     fn head_direction(&self, direction: Vec3) -> Vec3 {
         let turn = Vec2::from_angle(self.pitch + self.posture.head);
         let turned = turn.rotate(Vec2::new(direction.x, direction.z));
-        self.spine
-            .head
-            .direction(turned.x, direction.y)
-            .extend(turned.y)
+        self.head.direction(turned.x, direction.y).extend(turned.y)
     }
 
     pub fn draw(&self, canvas: &mut Canvas, coat: &Coat, pose: &Pose) {
@@ -671,7 +636,7 @@ impl Model {
         let fold = pose.ears_back.max(0.5 * pose.curl) - 0.3 * pose.jolt + twitch;
         // When its back is turned, it lays them along its neck. Otherwise the
         // viewer would look right down the nearer one, as into an open mouth.
-        let away = (-2.0 * self.spine.head.forward.y).clamp(0.0, 1.0);
+        let away = (-2.0 * self.head.forward.y).clamp(0.0, 1.0);
         let fold = fold + 0.35 * away * (1.0 - fold).clamp(0.0, 1.0);
         let up = Vec3::new(
             -0.3 - 0.2 * away - 0.7 * fold,
@@ -714,9 +679,9 @@ impl Model {
         // the side that it bends to, or folded back over it. As the projection
         // is parallel, moving the ear towards the viewer only changes what is in
         // front of what.
-        let sideways = self.spine.head.direction(0.0, side);
-        let bent = (-sideways.dot(self.spine.body.forward)).max(0.0);
-        let over = (4.0 * self.spine.head.forward.y - 2.6).clamp(0.0, 1.0) * fold.clamp(0.0, 1.0);
+        let sideways = self.head.direction(0.0, side);
+        let bent = (-sideways.dot(self.facing(0.5).forward)).max(0.0);
+        let over = (4.0 * self.head.forward.y - 2.6).clamp(0.0, 1.0) * fold.clamp(0.0, 1.0);
         let room = 5.0 * (2.0 * sideways.y + away).clamp(over, 1.0).max(2.0 * bent);
         let deep = palette.flesh * Vec3::new(0.92, 0.75, 0.78);
         let corner = |t: f32, v: f32| {
@@ -798,7 +763,7 @@ impl Model {
         ) + self.leaning(0.1) * 0.5;
         let wrist = self.stand(paw + 1.6 * girth, 4.7 * apart, 1.9 * girth + lift);
         let palm = self.stand(paw, 4.8 * apart, 1.2 * girth + lift);
-        let level = self.spine.head.direction(1.0, side * 0.12).extend(0.0);
+        let level = self.head.direction(1.0, side * 0.12).extend(0.0);
         let posed = self.posture.posed;
         let mut joints = [shoulder, elbow, wrist, palm];
         let mut ahead = level;
@@ -809,7 +774,7 @@ impl Model {
             let spread = side * foot.apart;
             let planted = Vec3::new(-chest + 1.4 * girth, 4.8 * apart, 1.2 * girth);
             let free = from + Vec3::new(foot.free.x, side * 1.4 + spread, foot.free.y) * girth;
-            let planted = planted + self.spine.head.seen(self.feet_gone).extend(0.0);
+            let planted = planted + self.head.seen(self.feet_gone).extend(0.0);
             let palm = planted.lerp(free, foot.freed);
             let hand = Vec3::new(foot.pitch.cos(), 0.0, foot.pitch.sin());
             // Elbows point backwards.
@@ -919,7 +884,8 @@ impl Model {
         );
         let posed = self.posture.posed;
         let mut joints = [hip, knee, heel, sole];
-        let mut ahead = self.spine.body.direction(1.0, side * 0.15).extend(0.0);
+        let hips_face = self.facing(HIPS);
+        let mut ahead = hips_face.direction(1.0, side * 0.15).extend(0.0);
         if posed > 0.0 {
             let foot = &self.posture.hind_feet;
             let from = self.trunk_joint(hips, 3.0 * apart, HIP_HEIGHT * girth);
@@ -927,7 +893,7 @@ impl Model {
             let free = from.xz() + foot.free * girth;
             let at = planted.lerp(free, foot.freed);
             let sole = Vec3::new(at.x, 6.7 * apart + side * foot.apart * girth, at.y);
-            let behind = self.spine.body.seen(self.feet_gone) * (1.0 - foot.freed);
+            let behind = hips_face.seen(self.feet_gone) * (1.0 - foot.freed);
             let sole = sole + behind.extend(0.0);
             // The toes point a little outwards.
             let out = 0.19 + 0.1 * foot.apart;
@@ -939,7 +905,7 @@ impl Model {
             for (joint, to) in joints[1..].iter_mut().zip([knee, heel, sole]) {
                 *joint = joint.lerp(to, posed);
             }
-            let direction = (self.spine.body.direction(foot.x, foot.y)).extend(foot.z);
+            let direction = hips_face.direction(foot.x, foot.y).extend(foot.z);
             ahead = ahead.lerp(direction, posed);
         }
         (joints, ahead.normalize_or(Vec3::X))

@@ -12,6 +12,7 @@ mod build;
 mod gait;
 mod particles;
 pub(crate) mod pratfall;
+mod spine;
 
 pub use particles::{Kind as ParticleKind, Particle};
 
@@ -20,6 +21,8 @@ pub(crate) use build::Build;
 use gait::Gait;
 use glam::Vec2;
 use particles::Rng;
+use spine::LINKS;
+pub(crate) use spine::Spine;
 use std::time::Duration;
 
 pub const TAIL_JOINTS: usize = 11;
@@ -28,6 +31,8 @@ pub const TAIL_JOINTS: usize = 11;
 const MAX_BEND: f32 = 1.15;
 /// The same while curled up asleep.
 const CURLED_BEND: f32 = 1.75;
+/// Where the hip joints are along the trunk.
+pub(crate) const HIPS: f32 = 0.72;
 
 /// How far each joint of the tail may turn, which keeps it from kinking.
 const TAIL_BEND: f32 = 0.42;
@@ -145,6 +150,8 @@ pub struct Pet {
     pub(crate) nose: Vec2,
     pub(crate) neck: Vec2,
     pub(crate) rump: Vec2,
+    /// The joints between those two.
+    back: [Vec2; LINKS - 1],
     pub(crate) tail: [Vec2; TAIL_JOINTS],
     /// How far each link of the tail is turned against the one before.
     tail_bends: [f32; TAIL_JOINTS],
@@ -218,6 +225,7 @@ impl Pet {
             nose: at,
             neck,
             rump,
+            back: std::array::from_fn(|i| neck.lerp(rump, (i + 1) as f32 / LINKS as f32)),
             tail,
             tail_bends: [0.0; TAIL_JOINTS],
             speed: 0.0,
@@ -326,6 +334,7 @@ impl Pet {
         let by = camera::to_ground(by);
         let joints = [&mut self.nose, &mut self.neck, &mut self.rump];
         for place in (joints.into_iter())
+            .chain(&mut self.back)
             .chain(&mut self.tail)
             .chain(&mut self.held_from)
         {
@@ -501,6 +510,18 @@ impl Pet {
         travelled
     }
 
+    /// The line of its back at size 1.0, seen from the tip of the nose.
+    pub(crate) fn spine(&self) -> Spine {
+        let place = |p: Vec2| (p - self.nose) / self.settings.size;
+        let mut joints = [place(self.neck); LINKS + 1];
+        for (joint, at) in joints[1..].iter_mut().zip(self.back) {
+            *joint = place(at);
+        }
+        joints[LINKS] = place(self.rump);
+        let head = (self.nose - self.neck).normalize_or(Vec2::NEG_Y);
+        Spine::new(head, joints, self.build.trunk)
+    }
+
     fn update_spine(&mut self, dt: f32) {
         let s = self.settings.size;
         let mut head = (self.nose - self.neck).normalize_or(Vec2::NEG_Y);
@@ -527,6 +548,10 @@ impl Pet {
         }
         let body = Vec2::from_angle(-bend.clamp(-limit, limit)).rotate(head);
         self.rump = self.neck - body * self.build.trunk * s;
+        let link = self.build.trunk * s / LINKS as f32;
+        for (i, joint) in self.back.iter_mut().enumerate() {
+            *joint = self.neck - body * link * (i + 1) as f32;
+        }
     }
 
     fn update_tail(&mut self, dt: f32) {
