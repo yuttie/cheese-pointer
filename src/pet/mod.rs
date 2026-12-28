@@ -201,7 +201,8 @@ pub struct Pet {
     /// How far its nose is to the right of the cursor, on the ground. The page does not
     /// move to the side, so neither may the feet that it turns round on.
     run_aside: f32,
-    /// Which way round it goes if both are as long, as a factor.
+    /// Which way round it goes if both are as long, as a factor. It is 0 while it looks
+    /// where it runs, and will take the shorter one.
     run_side: f32,
     run_down: f32,
     run_left: f32,
@@ -563,7 +564,9 @@ impl Pet {
         // Its nose has to get back to the cursor.
         let back = (-self.run_aside / (25.0 * s)).clamp(-0.9, 0.9);
         let mut left = head.angle_to(Vec2::new(back, self.run_down));
-        if left.abs() < 2.6 {
+        if left.abs() < 0.5 {
+            self.run_side = 0.0;
+        } else if left.abs() < 2.6 || self.run_side == 0.0 {
             self.run_side = if left < 0.0 { -1.0 } else { 1.0 };
         } else if left * self.run_side < 0.0 {
             left += TAU * self.run_side;

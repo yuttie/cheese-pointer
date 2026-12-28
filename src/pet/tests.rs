@@ -563,3 +563,20 @@ fn it_does_not_run_while_it_sits_but_gets_up_faster_to_do_so() {
     assert!((usual - pratfall::TIME).abs() < 0.05, "{usual}");
     assert!(hurried < 0.75, "{hurried}");
 }
+
+#[test]
+fn it_turns_round_the_way_that_the_pointer_already_pulls_it() {
+    for drift in [-100.0, -40.0, 40.0, 100.0] {
+        let mut pet = pet(Role::Pointer);
+        for i in 0..150 {
+            // Down for a second, and then up while the pointer drifts to the side.
+            let scroll = [Event::Scroll(if i < 60 { -1 } else { 1 })];
+            let events = if i % 6 == 0 { &scroll[..] } else { &[] };
+            let aside = drift * (i as f32 - 48.0).max(0.0) * FRAME.as_secs_f32();
+            pet.update(FRAME, Vec2::new(aside, 0.0), events);
+            let chest = (pet.neck - pet.back[0]).normalize();
+            let round = chest.y * pet.run_down;
+            assert!(i < 95 || round > 0.7, "{drift}: {round}, {i}");
+        }
+    }
+}
