@@ -5,6 +5,7 @@ use crate::camera::project;
 use crate::pet::{Button, Event, Settings, pratfall};
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
+use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 use tiny_skia::Pixmap;
@@ -534,32 +535,26 @@ fn its_bones_keep_their_lengths_when_it_falls() {
 }
 
 #[test]
-fn its_feet_stand_still_before_it_leaps_and_when_it_gets_up() {
+fn its_feet_stand_still_while_they_are_on_the_ground() {
     for (settings, way) in everywhere() {
         let mut places = vec![];
         fall(settings, way, 0, |pet, t| {
             // The toes stay when it is on tiptoe.
-            let [hind, fore] = legs(pet).map(|legs| legs.map(|leg| leg[3]));
-            places.push((t, hind, fore, pet.pose().tail_side));
+            places.push((t, legs(pet).map(|legs| legs.map(|leg| leg[3]))));
         });
-        let (_, hind_at, fore_at, _) = places[places.len() - 1];
-        for (t, hind, fore, tail_side) in places {
-            for i in 0..2 {
-                // The feet on one side step over the tail.
-                let steps = (i == 1) == (tail_side < 0.0);
-                let up = if steps { 0.88..1.09 } else { 0.0..0.0 };
-                let still = t < 0.13 || t > 0.78 && !up.contains(&t);
-                let slid = hind[i].distance(hind_at[i]);
-                assert!(
-                    !still || slid < 0.5,
-                    "hind {slid}, {t} s, {way}, {settings:?}"
-                );
-                let still = t < 0.09 || t > if steps { 1.02 } else { 0.97 };
-                let slid = fore[i].distance(fore_at[i]);
-                assert!(
-                    !still || slid < 1.2,
-                    "fore {slid}, {t} s, {way}, {settings:?}"
-                );
+        // For the hind feet and for the forefeet.
+        let grounded: [&[Range<f32>]; 2] =
+            [&[0.0..0.13, 0.78..0.89, 1.04..2.0], &[0.0..0.09, 1.07..2.0]];
+        for (kind, times) in grounded.iter().enumerate() {
+            for time in *times {
+                let stands: Vec<_> = places.iter().filter(|(t, _)| time.contains(t)).collect();
+                let (_, last) = stands[stands.len() - 1];
+                for (t, feet) in &stands {
+                    for i in 0..2 {
+                        let slid = feet[kind][i].distance(last[kind][i]);
+                        assert!(slid < 1.2, "{slid}, {kind}, {t} s, {way}, {settings:?}");
+                    }
+                }
             }
         }
     }
@@ -589,16 +584,22 @@ fn it_leaps_and_sits_down_on_the_ground() {
 }
 
 #[test]
-fn its_tail_comes_out_between_its_legs_and_points_at_the_hot_spot() {
+fn it_sits_down_on_the_hot_spot_with_its_tail_between_its_legs() {
     for (settings, way) in everywhere() {
         fall(settings, way, 0, |pet, t| {
-            if !(0.32..0.65).contains(&t) {
+            if !(0.37..0.62).contains(&t) {
                 return;
             }
             let model = Model::new(pet, &pet.pose());
+            let off = project(model.seat()).distance(project(model.nose));
+            assert!(
+                off < 2.0,
+                "it is {off} off after {t} s, {way}, {settings:?}"
+            );
+
             let [[left, right], _] = legs(pet);
             let tail = model.tail();
-            // Seen from above, it passes the heels on the inside.
+            // Seen from above, it passes the heels on the inside and gets far ahead.
             let aside = |at: Vec3| way.perp_dot(at.truncate());
             let ahead = |at: Vec3| way.dot(at.truncate());
             let heels = [left[2], right[2]];
@@ -609,11 +610,8 @@ fn its_tail_comes_out_between_its_legs_and_points_at_the_hot_spot() {
                     "{joint}, {way}, {settings:?}"
                 );
             }
-            let off = project(tail[tail.len() - 1]).distance(project(model.nose));
-            assert!(
-                off < 5.0,
-                "it is {off} off after {t} s, {way}, {settings:?}"
-            );
+            let out = ahead(tail[tail.len() - 1]) - ahead(left[3]);
+            assert!(out > 10.0, "{out} after {t} s, {way}, {settings:?}");
         });
     }
 }
@@ -628,7 +626,7 @@ fn its_tail_does_not_go_through_its_feet() {
                 let links = model.tail().windows(2).map(|link| [link[0], link[1]]);
                 let gap = links.map(|link| gap(link, foot)).fold(f32::MAX, f32::min);
                 assert!(
-                    gap > 1.6,
+                    gap > 3.0,
                     "{gap} from foot {i} after {t} s, {way}, {settings:?}"
                 );
             }

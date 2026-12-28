@@ -126,7 +126,7 @@ pub fn upright(tail: &Tail, back: Vec2) -> Links {
 pub struct Swing<'a> {
     pub root: Vec3,
     /// Where the tip gets to.
-    pub target: Vec3,
+    pub target: Vec2,
     /// To which side it gives way where there is no room below it, as a factor.
     pub side: f32,
     /// From 0 to 1, how much it winds so as not to get beyond the target.
@@ -140,7 +140,7 @@ pub struct Swing<'a> {
 impl Swing<'_> {
     /// Away from the mouse, seen from the target.
     pub fn back(&self) -> Vec2 {
-        (self.root - self.target).xy().normalize_or(Vec2::Y)
+        (self.root.xy() - self.target).normalize_or(Vec2::Y)
     }
 
     pub fn tail(&self, links: &Links) -> Tail {
@@ -149,7 +149,7 @@ impl Swing<'_> {
         // shape of an S. The mean of cos(a sin x) is close to (1 - a² / 8)².
         const PAST_FEET: f32 = 0.2;
         let length: f32 = links.iter().map(|link| link.length).sum();
-        let spare = 1.0 - self.root.xy().distance(self.target.xy()) / length;
+        let spare = 1.0 - self.root.xy().distance(self.target) / length;
         let straight = 1.0 - (spare / (1.0 - PAST_FEET)).clamp(0.0, 1.0);
         let wave = (8.0 * (1.0 - straight.sqrt())).sqrt() * self.side * self.winding;
 
@@ -159,10 +159,8 @@ impl Swing<'_> {
             let swung = (self.swung)(along);
             let mix = |from: f32, to: f32| from + (to - from) * swung;
             let from = tail[i];
-            // Ahead of the mouse, it sinks to the ground, and only the tip may rise.
-            let ground = (self.ground)(from.xy());
-            let above = (self.target.z - (self.ground)(self.target.xy())).max(0.0);
-            let height = from.z - ground - above * (2.0 * along - 1.0).max(0.0);
+            // Ahead of the mouse, it sinks to the ground.
+            let height = from.z - (self.ground)(from.xy());
             let sinking = (0.5 * height / link.length).clamp(-0.8, 0.8).asin();
             let down = mix(link.down, PI - sinking);
             let bow = ((along - PAST_FEET) / (1.0 - PAST_FEET)).max(0.0);
