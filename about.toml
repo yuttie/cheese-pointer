@@ -1,0 +1,13 @@
+# For cargo-about, which collects the licences of the crates for the releases.
+# The first one in this list that a crate offers is the one that is used.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Zlib",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }

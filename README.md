@@ -39,8 +39,14 @@ tried on one such PC with an ordinary mouse, and under Wine.
 
 ### Linux
 
+Download the `linux-x86_64` archive from the
+[latest release](https://github.com/yuttie/cheese-pointer/releases/latest), unpack it
+and put `cheese-pointer` into a directory on your `PATH`, such as `~/.local/bin`. It
+needs no libraries. Or build it yourself, with `cargo install --path .`
+
+Then start it:
+
 ```sh
-cargo install --path .
 cheese-pointer
 ```
 
@@ -55,9 +61,13 @@ resumes it. `pkill cheese-pointer` ends it.
 
 ### Windows
 
-Start `cheese-pointer.exe`; there is nothing to install. The icon of a mouse next to
-the clock has a menu to pause and to quit. Windows may hide it behind the arrow
-there.
+Download the `windows-x86_64` archive from the
+[latest release](https://github.com/yuttie/cheese-pointer/releases/latest), unpack it
+and start `cheese-pointer.exe`; there is nothing to install. The program is not signed,
+so Windows may warn you about it: choose "More info", then "Run anyway".
+
+The icon of a mouse next to the clock has a menu to pause and to quit. Windows may hide
+it behind the arrow there.
 
 To start it with Windows, put a shortcut to it into the folder that opens when you
 press Win+R and enter `shell:startup`.
@@ -132,3 +142,17 @@ cargo zigbuild --release --target x86_64-pc-windows-gnu
 ```
 
 It is `target/x86_64-pc-windows-gnu/release/cheese-pointer.exe` then.
+
+### Releases
+
+Set the version in `Cargo.toml`, let `cargo check` copy it into `Cargo.lock`, commit
+both, then push a tag of the same version:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+GitHub Actions then tests and builds the programs for Linux and Windows and publishes
+them as a release (`.github/workflows/release.yml`). Started by hand from the Actions
+tab, the same workflow only builds the archives and attaches them to the run.
