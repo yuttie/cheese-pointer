@@ -5,6 +5,7 @@ use cheese_pointer::pet::{Role, Settings};
 use cheese_pointer::render::Look;
 use clap::Parser;
 use serde::Deserialize;
+use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -106,6 +107,8 @@ fn read(path: &Path) -> Result<File> {
 
 fn merge(args: Args, file: File) -> Result<Config> {
     let mut config = Config::default();
+    // The standard library has no other source of chance.
+    config.settings.seed = RandomState::new().hash_one(()) as u32;
     if let Some(size) = args.size.or(file.size) {
         ensure!(
             (0.5..=6.0).contains(&size),
@@ -166,6 +169,15 @@ mod tests {
         assert_eq!(config.settings.plumpness, 0.0);
         assert_eq!(config.look.coat, "#ff8000".parse().unwrap());
         assert_eq!(config.settings.role, Role::Companion);
+    }
+
+    #[test]
+    fn chance_is_different_at_every_start() {
+        let seed = || {
+            let config = merge(Args::default(), File::default()).unwrap();
+            config.settings.seed
+        };
+        assert_ne!(seed(), seed());
     }
 
     #[test]

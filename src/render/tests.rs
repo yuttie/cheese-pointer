@@ -1,7 +1,7 @@
 use super::mouse::{FORELEG, HIND_LEG, Model};
 use super::*;
 use crate::camera::{TO_VIEWER, project};
-use crate::pet::{Button, Event, Settings, gallop, pratfall};
+use crate::pet::{Button, Event, Pastime, Settings, gallop, pratfall};
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
@@ -250,8 +250,9 @@ enum Act {
 }
 
 /// The farthest that a part of the body gets in a millisecond while the user does two
-/// things. In so short a time, nothing gets far, unless it jumps.
-fn fastest_part(way: Vec2, acts: [(f32, Act); 2]) -> (f32, &'static str) {
+/// things, having left it alone to do something after 5 s. In so short a time, nothing
+/// gets far, unless it jumps.
+fn fastest_part(way: Vec2, pastime: Option<Pastime>, acts: [(f32, Act); 2]) -> (f32, &'static str) {
     const STEP: f32 = 0.001;
     let (mut events, mut moves) = (vec![], vec![]);
     for (at, act) in acts {
@@ -277,8 +278,11 @@ fn fastest_part(way: Vec2, acts: [(f32, Act); 2]) -> (f32, &'static str) {
     }
     let (start, end) = (acts[0].0, acts[1].0 + 1.5);
     let waiting = (start / FRAME.as_secs_f32()) as usize;
-    for _ in 0..waiting {
+    for i in 0..waiting {
         pet.update(FRAME, cursor, &[]);
+        if let (0, Some(pastime)) = (i, pastime) {
+            pet.plan(pastime, 5.0);
+        }
     }
     let mut fastest = (0.0, "");
     let mut before = landmarks(&pet);
@@ -323,20 +327,21 @@ fn no_part_of_it_ever_jumps() {
         let way = Vec2::from(way).normalize();
         // Awake, standing up, standing, sitting down, washing its face with one paw and
         // with both, about to curl up, and asleep.
-        for (start, gaps) in [
-            (1.0, &[0.05, 0.13, 0.3, 0.6, 1.1][..]),
-            (5.3, &[0.05]),
-            (6.6, &[0.05, 0.15]),
-            (14.2, &[0.05]),
-            (15.6, &[0.05]),
-            (16.3, &[0.05, 0.15]),
-            (20.5, &[0.05, 0.3]),
-            (26.0, &[0.05]),
+        let (stand, wash) = (Some(Pastime::Stand), Some(Pastime::Wash));
+        for (pastime, start, gaps) in [
+            (None, 1.0, &[0.05, 0.13, 0.3, 0.6, 1.1][..]),
+            (stand, 5.3, &[0.05]),
+            (stand, 6.6, &[0.05, 0.15]),
+            (wash, 5.2, &[0.05]),
+            (wash, 6.6, &[0.05]),
+            (wash, 7.3, &[0.05, 0.15]),
+            (None, 20.5, &[0.05, 0.3]),
+            (None, 26.0, &[0.05]),
         ] {
             for (first, second, gap) in acts.iter().flat_map(|a| {
                 (acts.iter()).flat_map(move |b| gaps.iter().map(move |gap| (*a, *b, gap)))
             }) {
-                cases.push((way, [(start, first), (start + gap, second)]));
+                cases.push((way, pastime, [(start, first), (start + gap, second)]));
             }
         }
     }
@@ -345,9 +350,12 @@ fn no_part_of_it_ever_jumps() {
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
-                while let Some(&(way, acts)) = cases.get(next.fetch_add(1, Relaxed)) {
-                    let (far, part) = fastest_part(way, acts);
-                    assert!(far < 4.5, "its {part} jumps by {far}, {way}, {acts:?}");
+                while let Some(&(way, pastime, acts)) = cases.get(next.fetch_add(1, Relaxed)) {
+                    let (far, part) = fastest_part(way, pastime, acts);
+                    assert!(
+                        far < 4.5,
+                        "its {part} jumps by {far}, {way}, {pastime:?}, {acts:?}"
+                    );
                 }
             });
         }
@@ -395,10 +403,11 @@ fn it_turns_round_when_the_pointer_goes_straight_back() {
 }
 
 /// The farthest that any joint of its forelegs gets within a frame, as seen from the
-/// nose at size 1.0, `since` then. It is left alone, but for moving on at `speed`
-/// pixels a frame and for `events`, both `at` a time.
+/// nose at size 1.0, `since` then. It is left alone and washes its face after 5 s, but
+/// for moving on at `speed` pixels a frame and for `events`, both `at` a time.
 fn fastest_foreleg(settings: Settings, since: f32, at: f32, speed: f32, events: &[Event]) -> f32 {
     let mut pet = Pet::new(settings, Vec2::ZERO);
+    pet.plan(Pastime::Wash, 5.0);
     let joints = |pet: &Pet| {
         let pose = pet.pose();
         let model = Model::new(pet, &pose);
@@ -427,15 +436,19 @@ fn fastest_foreleg(settings: Settings, since: f32, at: f32, speed: f32, events: 
 fn its_forepaws_do_not_jump_to_its_face_and_back() {
     let click = [Event::Press(Button::Left), Event::Release(Button::Left)];
     for settings in builds() {
-        // From when it has stood up until it has groomed and falls asleep.
-        let alone = fastest_foreleg(settings, 9.0, 21.0, 0.0, &[]);
+        // Until it has washed its face and fallen asleep.
+        let sleepy = Settings {
+            sleep_after: Duration::from_secs(10),
+            ..settings
+        };
+        let alone = fastest_foreleg(sleepy, 4.0, 12.0, 0.0, &[]);
         assert!(alone < 3.5, "{alone}, {settings:?}");
 
         // Whatever makes it stop is hardly faster than when it was not grooming, though
         // they may have to come from behind its ears.
         for (speed, events) in [(1.0, &[][..]), (0.0, &click)] {
             let usual = fastest_foreleg(settings, 4.0, 4.0, speed, events);
-            for at in [14.1, 14.3, 15.0, 15.5, 16.2, 16.4, 17.9] {
+            for at in [5.1, 5.3, 6.0, 6.5, 7.2, 7.4, 8.9] {
                 let fastest = fastest_foreleg(settings, at, at, speed, events);
                 assert!(fastest < usual + 1.5, "{at}: {fastest}, {settings:?}");
             }
@@ -867,9 +880,9 @@ fn a_z_is_drawn_where_it_is_however_far_the_nose_is_from_the_cursor() {
     }
 }
 
-/// Leaves every kind of mouse alone, looking every way. Hands it over at every frame of
-/// some of the time since then, which is in seconds.
-fn leave_alone(during: Range<f32>, mut check: impl FnMut(&Pet, f32)) {
+/// Leaves every kind of mouse alone, looking every way, and lets it do something after
+/// 5 s. Hands it over at every frame of some of the time since then, which is in seconds.
+fn leave_alone(pastime: Pastime, during: Range<f32>, mut check: impl FnMut(&Pet, f32)) {
     for (settings, way) in everywhere() {
         let mut pet = Pet::new(settings, Vec2::ZERO);
         let mut cursor = Vec2::ZERO;
@@ -879,6 +892,9 @@ fn leave_alone(during: Range<f32>, mut check: impl FnMut(&Pet, f32)) {
         }
         for i in 0..(during.end / FRAME.as_secs_f32()) as usize {
             pet.update(FRAME, cursor, &[]);
+            if i == 0 {
+                pet.plan(pastime, 5.0);
+            }
             let t = i as f32 * FRAME.as_secs_f32();
             if t > during.start {
                 check(&pet, t);
@@ -891,7 +907,7 @@ fn leave_alone(during: Range<f32>, mut check: impl FnMut(&Pet, f32)) {
 fn it_stands_on_its_hind_feet_and_nothing_else() {
     let mut rest = None;
     let mut highest = 0.0_f32;
-    leave_alone(4.8..9.0, |pet, t| {
+    leave_alone(Pastime::Stand, 4.8..9.0, |pet, t| {
         let pose = pet.pose();
         let girth = pet.build().girth;
         let model = Model::new(pet, &pose);
@@ -928,7 +944,7 @@ fn it_stands_on_its_hind_feet_and_nothing_else() {
 #[test]
 fn its_bones_keep_their_lengths_when_it_stands_up() {
     let mut usual = None;
-    leave_alone(4.8..9.0, |pet, t| {
+    leave_alone(Pastime::Stand, 4.8..9.0, |pet, t| {
         if t < 4.9 {
             usual = None;
         }
@@ -948,6 +964,9 @@ fn it_is_not_cut_off_when_it_stands_up() {
                     for i in 0..560 {
                         cursor += way * if i < 40 { 4.0 } else { 0.0 };
                         pet.update(FRAME, cursor, &[]);
+                        if i == 40 {
+                            pet.plan(Pastime::Stand, 5.0);
+                        }
                         if i > 340 && i % 8 == 0 {
                             assert_nothing_is_cut_off(&picture(&pet, 1.0), "standing");
                         }
@@ -959,19 +978,19 @@ fn it_is_not_cut_off_when_it_stands_up() {
 }
 
 /// From before it sits down to wash its face until after it has got up again.
-const WASHES: Range<f32> = 13.8..18.8;
+const WASHES: Range<f32> = 4.8..9.8;
 
 #[test]
 fn it_sits_and_gets_its_paws_all_over_its_face() {
     let mut rest = None;
     let mut farthest = 0.0_f32;
     let mut washed = 0;
-    leave_alone(WASHES, |pet, t| {
+    leave_alone(Pastime::Wash, WASHES, |pet, t| {
         let pose = pet.pose();
         let girth = pet.build().girth;
         let model = Model::new(pet, &pose);
         let [hind_legs, forelegs] = legs(pet);
-        if t < 13.9 {
+        if t < 4.9 {
             rest = Some(hind_legs);
         }
         for (before, now) in rest.unwrap().iter().zip(&hind_legs) {
@@ -987,7 +1006,7 @@ fn it_sits_and_gets_its_paws_all_over_its_face() {
                 farthest = farthest.max(missed);
             }
         }
-        if t > 18.6 {
+        if t > 9.6 {
             assert_eq!(pose.groom, 0.0);
         }
     });
@@ -1001,8 +1020,8 @@ fn it_sits_and_gets_its_paws_all_over_its_face() {
 #[test]
 fn its_bones_keep_their_lengths_when_it_washes() {
     let mut usual = None;
-    leave_alone(WASHES, |pet, t| {
-        if t < 13.9 {
+    leave_alone(Pastime::Wash, WASHES, |pet, t| {
+        if t < 4.9 {
             usual = None;
         }
         assert_bones_are_as_long(pet, &mut usual, t);
@@ -1025,6 +1044,7 @@ fn it_closes_its_toes_only_in_the_air() {
     for settings in builds() {
         let mut pet = Pet::new(settings, Vec2::ZERO);
         let mut now = 0.0;
+        pet.plan(Pastime::Stand, 5.0);
         // At rest, standing up, at rest again and washing its face.
         for (until, fore) in [(4.0, 0.0), (6.6, 1.0), (12.0, 0.0), (15.0, 1.0)] {
             while now < until {
@@ -1034,6 +1054,9 @@ fn it_closes_its_toes_only_in_the_air() {
             for [is_fore, is_hind] in lifted(&pet) {
                 assert!((is_fore - fore).abs() < 0.05, "{is_fore} after {until} s");
                 assert!(is_hind < 0.05, "{is_hind} after {until} s");
+            }
+            if until == 6.6 {
+                pet.plan(Pastime::Wash, 14.0);
             }
         }
     }

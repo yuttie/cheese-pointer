@@ -11,6 +11,7 @@
 mod build;
 mod gait;
 pub(crate) mod gallop;
+mod idle;
 mod nap;
 mod particles;
 pub(crate) mod pratfall;
@@ -24,6 +25,8 @@ use crate::camera;
 pub(crate) use build::Build;
 use gait::Gait;
 use glam::Vec2;
+use idle::Idle;
+pub(crate) use idle::Pastime;
 use nap::{Chain, Nap};
 use particles::Rng;
 use pratfall::track;
@@ -50,13 +53,6 @@ pub(crate) const HIPS: f32 = 0.72;
 const TAIL_BEND: f32 = 0.42;
 /// How fast it may do so, in radians per second.
 const TAIL_BEND_SPEED: f32 = 40.0;
-
-/// What it does while it is left alone, over and over again: when it stands up and when
-/// it grooms, and for how long, unless [`wash`] says so.
-const IDLE_PERIOD: f32 = 18.0;
-const STAND_START: f32 = 5.0;
-const STAND_LENGTH: f32 = 3.4;
-const GROOM_START: f32 = 14.0;
 
 /// In companion mode, how close the mouse comes to the cursor before it stops,
 /// and how far the cursor has to get away before it sets off again.
@@ -127,6 +123,8 @@ pub struct Settings {
     pub plumpness: f32,
     pub sleep_after: Duration,
     pub role: Role,
+    /// What it does by chance follows from this number.
+    pub seed: u32,
 }
 
 impl Default for Settings {
@@ -137,6 +135,7 @@ impl Default for Settings {
             plumpness: 0.5,
             sleep_after: Duration::from_secs(20),
             role: Role::Pointer,
+            seed: 0x9e37_79b9,
         }
     }
 }
@@ -174,6 +173,7 @@ pub struct Pet {
     speed: f32,
     gait: Gait,
     still_for: f32,
+    idle: Idle,
     chasing: bool,
 
     /// 0 is stretched out, 1 is curled up asleep, `curl_side` says which way.
@@ -249,7 +249,7 @@ impl Pet {
         Self {
             settings,
             build,
-            rng: Rng::new(0x9e37_79b9),
+            rng: Rng::new(settings.seed),
             clock: 0.0,
             tip: camera::to_screen(at),
             cursor,
@@ -263,6 +263,7 @@ impl Pet {
             speed: 0.0,
             gait: Gait::new(build.trunk),
             still_for: 0.0,
+            idle: Idle::default(),
             chasing: false,
             curl: 0.0,
             curl_side: 1.0,
@@ -319,6 +320,8 @@ impl Pet {
         } else {
             self.still_for += dt;
         }
+        let sleep_after = self.settings.sleep_after.as_secs_f32();
+        self.idle.update(self.still_for, sleep_after, &mut self.rng);
         if was_asleep && self.still_for == 0.0 {
             self.startle = 0.55;
         }
@@ -763,7 +766,7 @@ impl Pet {
     fn update_stand(&mut self, dt: f32) {
         let change = if self.mood() == Mood::Standing {
             dt / rear::RAISE
-        } else if self.still_for > STAND_START {
+        } else if self.still_for > idle::FIRST.start {
             -dt / rear::DROP
         } else {
             -dt / rear::HURRY
@@ -779,7 +782,7 @@ impl Pet {
     fn update_groom(&mut self, dt: f32) {
         let change = if self.mood() == Mood::Grooming {
             dt / wash::RAISE
-        } else if self.still_for > GROOM_START {
+        } else if self.still_for > idle::FIRST.start {
             -dt / wash::DROP
         } else {
             -dt / wash::HURRY
@@ -809,16 +812,20 @@ impl Pet {
         self.particles.retain(Particle::alive);
     }
 
+    /// Makes sure what it does next, and when, in seconds since it was left alone.
+    #[cfg(test)]
+    pub(crate) fn plan(&mut self, pastime: Pastime, start: f32) {
+        self.idle.plan(pastime, start);
+    }
+
     pub fn mood(&self) -> Mood {
-        let idle = self.still_for % IDLE_PERIOD;
         if self.still_for >= self.settings.sleep_after.as_secs_f32() {
-            Mood::Asleep
-        } else if (STAND_START..STAND_START + STAND_LENGTH).contains(&idle) {
-            Mood::Standing
-        } else if (GROOM_START..GROOM_START + wash::LENGTH).contains(&idle) {
-            Mood::Grooming
-        } else {
-            Mood::Awake
+            return Mood::Asleep;
+        }
+        match self.idle.doing() {
+            Some(Pastime::Stand) => Mood::Standing,
+            Some(Pastime::Wash) => Mood::Grooming,
+            None => Mood::Awake,
         }
     }
 

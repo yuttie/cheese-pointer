@@ -263,7 +263,8 @@ fn whatever_interrupts_the_grooming_puts_the_forepaws_down_quickly() {
         Event::Scroll(1),
     ] {
         let mut pet = Pet::new(Settings::default(), here);
-        run(&mut pet, GROOM_START + 1.0, here);
+        pet.plan(Pastime::Wash, 5.0);
+        run(&mut pet, 6.0, here);
         assert_eq!(pet.pose().groom, 1.0);
         pet.update(FRAME, here, &[event]);
         if let Event::Press(button) = event {
@@ -279,7 +280,8 @@ fn grooming_is_a_smooth_motion() {
     let mut pet = pet(Role::Pointer);
     let here = Vec2::new(500.0, 500.0);
     let raised = |pet: &Pet| pet.pose().groom;
-    run(&mut pet, GROOM_START - 0.1, here);
+    pet.plan(Pastime::Wash, 5.0);
+    run(&mut pet, 4.9, here);
     assert_eq!(raised(&pet), 0.0);
     assert!(pet.frame_budget().is_some());
     run(&mut pet, 0.1 + wash::RAISE / 2.0, here);
@@ -715,39 +717,89 @@ fn its_nose_is_back_at_the_cursor_as_soon_as_that_moves() {
     }
 }
 
-#[test]
-fn it_finishes_grooming_before_it_looks_for_a_place_to_sleep() {
-    for tenths in 50..80 {
-        let settings = Settings {
-            sleep_after: Duration::from_millis(tenths * 100),
-            ..Settings::default()
-        };
-        let mut pet = Pet::new(settings, Vec2::ZERO);
-        while pet.nap.is_none() {
-            pet.update(FRAME, Vec2::ZERO, &[]);
+/// A mouse that has its own mind about what to do, and falls asleep after so long.
+fn one_of_many(seed: u32, sleep_after: f32) -> Pet {
+    let settings = Settings {
+        sleep_after: Duration::from_secs_f32(sleep_after),
+        // The first numbers of similar seeds are similar.
+        seed: seed.wrapping_mul(0x9e37_79b9),
+        ..Settings::default()
+    };
+    Pet::new(settings, Vec2::ZERO)
+}
+
+/// What it does from now on until it falls asleep, and when it begins.
+fn pastimes(pet: &mut Pet) -> Vec<(Pastime, f32)> {
+    let mut seen = vec![];
+    let mut before = pet.mood();
+    while before != Mood::Asleep {
+        pet.update(FRAME, Vec2::ZERO, &[]);
+        assert!(pet.stand == 0.0 || pet.groom == 0.0, "it does both at once");
+        assert_eq!(pet.tip(), Vec2::ZERO);
+        let mood = pet.mood();
+        match mood {
+            Mood::Standing if mood != before => seen.push((Pastime::Stand, pet.still_for)),
+            Mood::Grooming if mood != before => seen.push((Pastime::Wash, pet.still_for)),
+            _ => {},
         }
-        assert_eq!(pet.groom, 0.0);
-        let late = pet.still_for - settings.sleep_after.as_secs_f32();
-        assert!(late < 1.0, "it falls asleep {late} s late");
+        before = mood;
     }
+    seen
 }
 
 #[test]
-fn it_stands_up_first_and_grooms_later() {
-    let mut pet = pet(Role::Pointer);
-    let here = Vec2::new(500.0, 500.0);
-    let mut moods = vec![];
-    while pet.mood() != Mood::Asleep {
-        pet.update(FRAME, here, &[]);
-        assert!(pet.stand == 0.0 || pet.groom == 0.0, "it does both at once");
-        assert_eq!(pet.tip(), here);
-        if moods.last() != Some(&pet.mood()) {
-            moods.push(pet.mood());
+fn chance_decides_what_it_does_and_when() {
+    const MICE: usize = 200;
+    let (mut washes, mut first, mut two) = (0, vec![], 0);
+    for seed in 1..=MICE as u32 {
+        let seen = pastimes(&mut one_of_many(seed, 20.0));
+        assert!((1..=2).contains(&seen.len()), "{seen:?}");
+        washes += usize::from(seen[0].0 == Pastime::Wash);
+        first.push(seen[0].1);
+        two += seen.len() - 1;
+    }
+    assert!((MICE / 3..MICE * 2 / 3).contains(&washes), "{washes}");
+    assert!(two > MICE * 3 / 4, "only {two} do something twice");
+    first.sort_by(f32::total_cmp);
+    let (earliest, latest) = (first[0], first[MICE - 1]);
+    assert!((4.0..4.3).contains(&earliest), "{earliest}");
+    assert!((6.7..7.1).contains(&latest), "{latest}");
+}
+
+#[test]
+fn it_does_the_same_twice_but_never_three_times_in_a_row() {
+    let mut twice = 0;
+    for seed in 1..=20 {
+        // One is left alone for long, the other one again and again.
+        let long = pastimes(&mut one_of_many(seed, 200.0));
+        let mut pet = one_of_many(seed, 20.0);
+        let mut often = vec![];
+        for _ in 0..10 {
+            often.extend(pastimes(&mut pet));
+            pet.update(FRAME, Vec2::ZERO, &[Event::Press(Button::Right)]);
+        }
+        for seen in [long, often] {
+            assert!(seen.len() > 10, "{seen:?}");
+            for three in seen.windows(3) {
+                let same = [three[1].0, three[2].0].map(|other| other == three[0].0);
+                assert_ne!(same, [true, true], "{seen:?}");
+                twice += usize::from(same[0]);
+            }
         }
     }
-    let awake = Mood::Awake;
-    let expected = [awake, Mood::Standing, awake, Mood::Grooming, awake];
-    assert_eq!(moods[..5], expected);
+    assert!(twice > 0, "it always takes turns");
+}
+
+#[test]
+fn it_is_back_on_all_fours_when_it_is_time_to_sleep() {
+    for (seed, sleep_after) in (1..=120).map(|i| (i, 4.0 + i as f32 / 10.0)) {
+        let mut pet = one_of_many(seed, sleep_after);
+        let seen = pastimes(&mut pet);
+        assert!(!seen.is_empty() || sleep_after < 12.0, "{sleep_after}");
+        pet.update(FRAME, Vec2::ZERO, &[]);
+        assert_eq!((pet.stand, pet.groom), (0.0, 0.0), "{sleep_after}");
+        assert!(pet.nap.is_some(), "{sleep_after}");
+    }
 }
 
 #[test]
@@ -760,7 +812,8 @@ fn whatever_comes_up_gets_it_back_on_all_fours() {
         (None, 5.0),
     ] {
         let mut pet = Pet::new(Settings::default(), here);
-        run(&mut pet, STAND_START + 1.5, here);
+        pet.plan(Pastime::Stand, 5.0);
+        run(&mut pet, 6.5, here);
         assert_eq!(pet.pose().stand, 1.0);
         assert_eq!(pet.frame_budget(), None);
         let mut cursor = here;
@@ -771,18 +824,4 @@ fn whatever_comes_up_gets_it_back_on_all_fours() {
         }
         assert_eq!(pet.pose().stand, 0.0, "{event:?}");
     }
-}
-
-#[test]
-fn it_gets_down_before_it_lies_down() {
-    let settings = Settings {
-        sleep_after: Duration::from_secs(6),
-        ..Settings::default()
-    };
-    let mut pet = Pet::new(settings, Vec2::ZERO);
-    while pet.nap.is_none() {
-        pet.update(FRAME, Vec2::ZERO, &[]);
-    }
-    assert_eq!(pet.stand, 0.0);
-    assert!(pet.still_for < 6.0 + rear::DROP + 0.1);
 }
