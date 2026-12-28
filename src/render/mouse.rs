@@ -688,7 +688,7 @@ impl Model {
         if pose.eyes_shut {
             let outward = self.head_direction(Vec3::new(0.0, at.y.signum(), 0.35).normalize());
             let along = self.head_direction(Vec3::X);
-            let up = Vec3::Z;
+            let up = self.head_direction(Vec3::Z);
             let lid = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|x: f32| {
                 let down = 0.55 * (1.0 - x * x);
                 let at = center + (along * x * 1.35 - up * down) * r + outward * r * 0.85;
