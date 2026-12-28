@@ -429,7 +429,7 @@ fn its_forepaws_do_not_jump_to_its_face_and_back() {
     for settings in builds() {
         // From when it has stood up until it has groomed and falls asleep.
         let alone = fastest_foreleg(settings, 9.0, 21.0, 0.0, &[]);
-        assert!(alone < 2.5, "{alone}, {settings:?}");
+        assert!(alone < 3.5, "{alone}, {settings:?}");
 
         // Whatever makes it stop is hardly faster than when it was not grooming, though
         // they may have to come from behind its ears.
@@ -959,7 +959,7 @@ fn it_is_not_cut_off_when_it_stands_up() {
 }
 
 /// From before it sits down to wash its face until after it has got up again.
-const WASHES: Range<f32> = 13.8..18.4;
+const WASHES: Range<f32> = 13.8..18.8;
 
 #[test]
 fn it_sits_and_gets_its_paws_all_over_its_face() {
@@ -987,7 +987,7 @@ fn it_sits_and_gets_its_paws_all_over_its_face() {
                 farthest = farthest.max(missed);
             }
         }
-        if t > 18.3 {
+        if t > 18.6 {
             assert_eq!(pose.groom, 0.0);
         }
     });

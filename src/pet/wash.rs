@@ -9,7 +9,12 @@
 //! 2. A few strokes of a single paw up to the eye, while the other one goes on making
 //!    small ellipses.
 //! 3. 1 to 5 large strokes of both paws, up the sides of the face to behind the ears and
-//!    over them down to the nose, all of the same height, in 1 to 3 seconds.
+//!    over them down again, in 1 to 3 seconds.
+//!
+//! Films of rats show how they do the last part. They bow their heads until it is over
+//! and keep their eyes shut. The paws get up behind the ears within 0.1 s, and all of a
+//! stroke takes 0.2 to 0.4 s. The first strokes end above the eyes and only the later
+//! ones at the nose. Then they lick their paws.
 //!
 //! In the end, a real mouse goes on to lick its flank. This one gets up again.
 //!
@@ -27,13 +32,33 @@ pub const RAISE: f32 = 0.45;
 pub const DROP: f32 = 0.4;
 pub const HURRY: f32 = 0.2;
 
-/// When it begins with each part of the pattern, and how many strokes it makes, and how
-/// long each of them takes.
+/// When it begins with each part of the pattern, how many strokes it makes, and how long
+/// each of them takes.
 const ELLIPSES: Strokes = Strokes::new(0.35, 6, 1.0 / 6.0);
 const SINGLE: Strokes = Strokes::new(ELLIPSES.end(), 2, 0.26);
-const DOUBLE: Strokes = Strokes::new(SINGLE.end(), 3, 0.62);
+const LICKS: Strokes = Strokes::new(SINGLE.end() + LARGE_TIME, 2, 0.16);
 /// How long all of it takes until it gets up.
-pub const LENGTH: f32 = DOUBLE.end();
+pub const LENGTH: f32 = LICKS.end();
+
+/// The large strokes: how long each of them takes, and how far down it goes, from 0
+/// behind the ears to 1 at the mouth.
+const LARGE: [(f32, f32); 5] = [
+    (0.42, 0.45),
+    (0.28, 0.50),
+    (0.32, 0.72),
+    (0.36, 1.00),
+    (0.36, 1.00),
+];
+/// How much of that it takes to get the paws up behind the ears.
+const REACH: f32 = 0.12;
+const LARGE_TIME: f32 = {
+    let (mut sum, mut i) = (0.0, 0);
+    while i < LARGE.len() {
+        sum += LARGE[i].0;
+        i += 1;
+    }
+    sum
+};
 
 struct Strokes {
     start: f32,
@@ -104,15 +129,47 @@ pub fn posture(held: Posture, up: f32, time: f32) -> Posture {
     }
 }
 
+/// Where the paws are during the large strokes.
+enum Large {
+    /// On their way up from that far down, and how much of it is done.
+    Up(f32, f32),
+    /// That far down on the face.
+    Down(f32),
+}
+
+impl Large {
+    fn at(time: f32) -> Option<Self> {
+        let mut time = time - SINGLE.end();
+        let mut from = 1.0;
+        if time < 0.0 {
+            return None;
+        }
+        for (length, down) in LARGE {
+            if time < REACH {
+                return Some(Self::Up(from, smooth(time / REACH)));
+            } else if time < length {
+                let done = (time - REACH) / (length - REACH);
+                return Some(Self::Down(down * smooth(done)));
+            }
+            time -= length;
+            from = down;
+        }
+        None
+    }
+}
+
 /// How much further it bows its head to where its paws are, in degrees.
 fn bow(time: f32) -> f32 {
-    if let Some((_, done)) = DOUBLE.at(time) {
-        let [bow] = track(done, &[(0.0, [0.0]), (0.45, [18.0]), (1.0, [0.0])]);
-        return bow;
-    }
+    let keys = [
+        (0.0, [0.0]),
+        (REACH + 0.05, [18.0]),
+        (LARGE_TIME - 0.5, [22.0]),
+        (LARGE_TIME, [0.0]),
+    ];
+    let [bow] = track(time - SINGLE.end(), &keys);
     // It nods along with the ellipses.
     let nod = |(_, done): (u8, f32)| 1.5 * (1.0 - (done * TAU).cos());
-    ELLIPSES.at(time).map_or(0.0, nod)
+    bow + ELLIPSES.at(time).map_or(0.0, nod)
 }
 
 /// How far it turns its head to the right, in radians: towards the paw that makes
@@ -125,28 +182,42 @@ pub fn look(up: f32, time: f32) -> f32 {
     SINGLE.at(time).map_or(0.0, turned) * 14.0_f32.to_radians() * up
 }
 
-/// Whether its paws are about to pass over its eyes.
+/// Whether it shuts its eyes because the paws pass over them.
 pub fn shuts_its_eyes(time: f32) -> bool {
-    DOUBLE
-        .at(time)
-        .is_some_and(|(_, done)| (0.5..0.9).contains(&done))
+    Large::at(time).is_some()
 }
 
-/// How far an ear is folded back, or ahead if that is negative, by a paw that passes
-/// over it.
+/// How far the paws push the ears back, or ahead if that is negative.
 pub fn fold(up: f32, time: f32) -> f32 {
-    let pushed = |(_, done): (u8, f32)| {
-        let [fold] = track(
-            done,
-            &[(0.15, [0.0]), (0.42, [0.9]), (0.62, [-0.5]), (0.85, [0.0])],
-        );
+    let pushed = |down: f32| {
+        let keys = [(0.0, [-0.2]), (0.25, [-0.45]), (0.6, [0.0])];
+        let [fold] = track(down, &keys);
         fold
     };
-    DOUBLE.at(time).map_or(0.0, pushed) * up
+    let fold = match Large::at(time) {
+        Some(Large::Up(from, done)) => pushed(from) + (pushed(0.0) - pushed(from)) * done,
+        Some(Large::Down(down)) => pushed(down),
+        None => 0.0,
+    };
+    fold * up
 }
 
 /// Where a paw is between two strokes: at the side of the mouth.
 const MOUTH: [f32; 3] = [11.6, 2.5, -4.0];
+
+/// Where a paw is that far down on the face: from behind the ear, over it and the eye to
+/// the nose.
+fn face(down: f32) -> Vec3 {
+    let keys = [
+        (0.00, [0.2, 5.0, 5.9]),
+        (0.25, [3.8, 4.5, 6.9]),
+        (0.45, [6.8, 4.3, 4.9]),
+        (0.65, [9.4, 3.8, 3.0]),
+        (0.86, [13.0, 2.6, -1.0]),
+        (1.00, MOUTH),
+    ];
+    track(down, &keys).into()
+}
 
 /// Where the palm of the forepaw on that `side` is, which is 1 or -1. The place is the
 /// same on both sides.
@@ -163,18 +234,14 @@ pub fn paw(time: f32, side: f32) -> Vec3 {
         );
         Vec3::from(MOUTH) + from_mouth * size
     };
-    if let Some((_, done)) = DOUBLE.at(time) {
-        let keys = [
-            (0.00, MOUTH),
-            (0.18, [8.6, 5.2, -2.2]),
-            (0.34, [3.8, 6.8, 2.6]),
-            (0.46, [0.8, 5.4, 6.2]),
-            (0.60, [4.2, 4.4, 6.8]),
-            (0.78, [9.4, 3.8, 3.2]),
-            (0.92, [13.0, 2.6, -1.0]),
-            (1.00, MOUTH),
-        ];
-        return track(done, &keys).into();
+    match Large::at(time) {
+        // Around the ears and not over them.
+        Some(Large::Up(from, done)) => {
+            let around = Vec3::Y * 2.6 * (done * PI).sin();
+            return face(from).lerp(face(0.0), done) + around;
+        },
+        Some(Large::Down(down)) => return face(down),
+        None => {},
     }
     if let Some((i, done)) = SINGLE.at(time) {
         if !leads(i) {
@@ -182,12 +249,15 @@ pub fn paw(time: f32, side: f32) -> Vec3 {
         }
         let keys = [
             (0.00, MOUTH),
-            (0.28, [8.6, 5.0, -1.6]),
-            (0.52, [7.6, 4.9, 3.0]),
-            (0.80, [12.4, 2.8, 0.4]),
+            (0.20, [8.6, 5.0, -1.6]),
+            (0.40, [7.6, 4.9, 3.0]),
+            (0.75, [12.4, 2.8, 0.4]),
             (1.00, MOUTH),
         ];
         return track(done, &keys).into();
+    }
+    if let Some((_, done)) = LICKS.at(time) {
+        return ellipse(done, 0.35);
     }
     let size = |i: u8| if leads(i) { 1.2 } else { 0.8 };
     ELLIPSES
