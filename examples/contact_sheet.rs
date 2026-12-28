@@ -64,11 +64,11 @@ fn main() {
         after(1.0, move |t| way * 420.0 * t, &[])
     };
     let press = Event::Press(Button::Left);
-    let scroll = [0.1, 0.4, 0.7, 1.0].map(|t| (t, Event::Scroll(1)));
+    let scroll = [0.1, 0.4, 0.7, 1.0, 1.3, 1.6].map(|t| (t, Event::Scroll(1)));
     let moods = [
         after(1.0, still, &[]),
         after(1.0, |t| Vec2::new(260.0 * t, 110.0 * t), &[(0.2, press)]),
-        after(1.2, |t| Vec2::new((400.0 * t).min(40.0), 0.0), &scroll),
+        after(1.85, |t| Vec2::new((400.0 * t).min(40.0), 0.0), &scroll),
         after(
             6.2,
             |t| Vec2::new((-400.0 * t).max(-90.0), (300.0 * t).min(60.0)),
