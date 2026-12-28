@@ -329,9 +329,7 @@ impl Pet {
             self.poke = POKE;
         }
         self.update_pratfall(dt);
-        let travelled = self.follow_nose(old_nose, dt);
-        self.gait
-            .update(travelled / self.settings.size, self.gallop, dt);
+        self.follow_nose(old_nose, dt);
         self.update_particles(dt);
 
         for timer in [
@@ -516,12 +514,12 @@ impl Pet {
         ((self.speed / self.settings.size - 60.0) / 190.0).clamp(0.0, 1.0)
     }
 
-    /// Lets the body and the tail follow the nose, which has moved from `old`. Says how
-    /// far that was over the ground.
-    fn follow_nose(&mut self, old: Vec2, dt: f32) -> f32 {
+    /// Lets the body and the tail follow the nose, which has moved from `old`.
+    fn follow_nose(&mut self, old: Vec2, dt: f32) {
         let (new, s) = (self.nose, self.settings.size);
         let run = self.run * self.build.trunk * s * dt;
         let travelled = new.distance(old) + run;
+        self.gait.update(travelled / s, self.gallop, dt);
         // In steps that are short compared to the head. Turning back, the nose would
         // jump over the neck otherwise, and the body to the other side.
         let steps = (travelled / (1.5 * s)).ceil().clamp(1.0, 100.0);
@@ -556,7 +554,6 @@ impl Pet {
         } else {
             self.feet = gallop::rest(&self.build, &self.spine());
         }
-        travelled
     }
 
     /// Runs on by a `step`, after which the nose is as far up or down the screen as

@@ -597,3 +597,23 @@ fn its_nose_stays_near_the_cursor_however_often_the_user_scrolls_back() {
         }
     }
 }
+
+#[test]
+fn its_feet_and_its_back_are_at_the_same_point_of_the_stride() {
+    let mut pet = pet(Role::Pointer);
+    let (mut landings, mut swung) = (0, false);
+    for i in 0..240 {
+        let scroll = [Event::Scroll(1)];
+        pet.update(FRAME, Vec2::ZERO, if i % 6 == 0 { &scroll } else { &[] });
+        let pose = pet.pose();
+        let swings = pose.feet[0].up > 0.0;
+        if i > 60 && swung && !swings {
+            // This foot lands when the stride begins, which was less than a frame ago.
+            let late = pose.gait.done / gallop::STRIDES_PER_SECOND / FRAME.as_secs_f32();
+            assert!(late < 1.01, "{late} frames");
+            landings += 1;
+        }
+        swung = swings;
+    }
+    assert!(landings > 10, "{landings}");
+}
