@@ -32,9 +32,8 @@ other compositors are not supported.
 
 ### Windows
 
-Windows 10, version 1703 or later, or Windows 11, on a 64-bit PC. So far, only
-running after the cursor (`follow`) has been tried on such a PC, and the rest under
-Wine.
+Windows 10, version 1703 or later, or Windows 11, on a 64-bit PC. It has been
+tried on one such PC with an ordinary mouse, and under Wine.
 
 ## Use
 
