@@ -420,3 +420,36 @@ fn it_gets_up_faster_when_the_pointer_moves_on() {
     assert_eq!(landings.len(), 1);
     assert!(up < 0.75, "{up}");
 }
+
+#[test]
+fn it_does_not_run_while_it_sits_but_gets_up_faster_to_do_so() {
+    let here = Vec2::new(500.0, 500.0);
+    // How long it takes to get up after a click while it runs, if the user scrolls on.
+    let fall = |scrolls: bool| {
+        let mut pet = pet(Role::Pointer);
+        for _ in 0..2 {
+            pet.update(FRAME, here, &[Event::Scroll(1)]);
+            run(&mut pet, 0.3, here);
+        }
+        pet.update(FRAME, here, &[Event::Press(Button::Middle)]);
+        let mut frames = 1;
+        while pet.pratfall > 0.0 {
+            let scroll = [Event::Scroll(1)];
+            let events = if scrolls && frames % 18 == 0 {
+                &scroll[..]
+            } else {
+                &[]
+            };
+            pet.update(FRAME, here, events);
+            frames += 1;
+            let sits = pet.pratfall_progress() > pratfall::LANDED;
+            assert!(!sits || pet.run < 0.1 * RUN_SPEED, "{}", pet.run);
+        }
+        run(&mut pet, 0.2, here);
+        assert_eq!(pet.run > 0.8 * RUN_SPEED, scrolls, "{}", pet.run);
+        frames as f32 * FRAME.as_secs_f32()
+    };
+    let (usual, hurried) = (fall(false), fall(true));
+    assert!((usual - pratfall::TIME).abs() < 0.05, "{usual}");
+    assert!(hurried < 0.75, "{hurried}");
+}

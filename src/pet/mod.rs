@@ -448,13 +448,14 @@ impl Pet {
             self.tail[TAIL_JOINTS - 1] - self.rump,
         );
         self.tail_side = if back.perp_dot(tail) < 0.0 { -1.0 } else { 1.0 };
+        self.run_left = 0.0;
     }
 
     fn update_pratfall(&mut self, dt: f32) {
         // Nothing can speed up a fall, but it gets up faster if it has to go on.
         let landed = self.pratfall_progress() > pratfall::LANDED;
         let hurry = match landed {
-            true if self.pratfall_again => 1.0,
+            true if self.pratfall_again || self.run_left > 0.0 => 1.0,
             true => self.hurry(),
             false => 0.0,
         };
