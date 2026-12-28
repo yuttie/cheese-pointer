@@ -249,8 +249,8 @@ impl Sculpt {
     }
 
     fn expose(&self, mut film: Film) -> Film {
-        for (limb, flesh) in &self.limbs {
-            film.limb(limb, flesh);
+        for (i, (limb, flesh)) in self.limbs.iter().enumerate() {
+            film.limb(limb, flesh, i as u8 + 1);
         }
         for (corners, flesh) in &self.sheets {
             film.sheet(corners, flesh);
@@ -258,15 +258,15 @@ impl Sculpt {
         for tint in &self.tints {
             film.tint(tint);
         }
-        for (limb, flesh) in &self.limbs {
+        for (i, (limb, flesh)) in self.limbs.iter().enumerate() {
             if let Some(color) = flesh.contour {
                 limb.iter()
-                    .for_each(|piece| film.contour(piece, flesh, color));
+                    .for_each(|piece| film.contour(piece, flesh, color, i as u8 + 1));
             }
         }
         for (piece, flesh) in &self.folds {
             if let Some(color) = flesh.contour {
-                film.contour(piece, flesh, color);
+                film.contour(piece, flesh, color, 0);
             }
         }
         film
@@ -431,6 +431,8 @@ struct Sample {
     shadow: f32,
     /// The number of the flesh, or one of the two below.
     what: u8,
+    /// The number of the limb, starting with 1, or 0 for anything else.
+    limb: u8,
 }
 
 const NOTHING: u8 = u8::MAX;
@@ -464,6 +466,7 @@ impl Film {
             color: Vec3::ZERO,
             shadow: 0.0,
             what: NOTHING,
+            limb: 0,
         };
         Self {
             samples: vec![empty; size[0] * size[1]],
@@ -511,7 +514,7 @@ impl Film {
         }
     }
 
-    fn limb(&mut self, limb: &[Piece], flesh: &Flesh) {
+    fn limb(&mut self, limb: &[Piece], flesh: &Flesh, number: u8) {
         if flesh.blend == 0.0 {
             // What does not melt can be drawn piece by piece.
             for piece in limb {
@@ -519,7 +522,7 @@ impl Film {
                     if let Some((t, near, normal)) = piece.hit(at)
                         && near > sample.near
                     {
-                        sample.meet(near, normal, piece.color(t), flesh);
+                        sample.meet(near, normal, piece.color(t), flesh, number);
                     }
                 });
             }
@@ -552,7 +555,7 @@ impl Film {
                 self.row(row, columns.clone()).zip(&nearest)
             {
                 if near > f32::NEG_INFINITY {
-                    sample.meet(near, normal, color, flesh);
+                    sample.meet(near, normal, color, flesh, number);
                 }
             }
         }
@@ -582,7 +585,7 @@ impl Film {
             } else {
                 (-normal, blend(|c| c.back))
             };
-            sample.meet(a.z * u + b.z * v + c.z * w, normal, color, flesh);
+            sample.meet(a.z * u + b.z * v + c.z * w, normal, color, flesh, 0);
         });
     }
 
@@ -601,7 +604,7 @@ impl Film {
         });
     }
 
-    fn contour(&mut self, limb: &Piece, flesh: &Flesh, color: Rgb) {
+    fn contour(&mut self, limb: &Piece, flesh: &Flesh, color: Rgb, number: u8) {
         let nearest = limb.start.z + limb.along.z.max(0.0) - CONTOUR_GAP;
         self.within(limb.bounds(CONTOUR), |at, sample| {
             if sample.near >= nearest {
@@ -618,6 +621,11 @@ impl Film {
             if distance <= 0.0 || distance >= width || near <= sample.near {
                 return;
             }
+            if sample.what == flesh.id && sample.limb == number && near - sample.near < flesh.blend
+            {
+                // They melt into each other.
+                return;
+            }
             if sample.what == flesh.id && flesh.blend == 0.0 {
                 // Within a thin part, only a shadow.
                 let shadow = smoothstep(0.0, 1.5, near - sample.near);
@@ -629,6 +637,7 @@ impl Film {
                     color,
                     shadow: 0.0,
                     what: LINE,
+                    limb: 0,
                 };
             }
         });
@@ -663,13 +672,16 @@ impl Film {
 impl Sample {
     /// Puts another surface here, which melts into what is here or hides it or
     /// is hidden by it.
-    fn meet(&mut self, near: f32, normal: Vec3, color: Rgb, flesh: &Flesh) {
+    fn meet(&mut self, near: f32, normal: Vec3, color: Rgb, flesh: &Flesh, limb: u8) {
         let ahead = near - self.near;
         if self.what == flesh.id && ahead.abs() < flesh.blend {
             let t = 0.5 + 0.5 * ahead / flesh.blend;
             self.near += ahead * t + flesh.blend * t * (1.0 - t);
             self.normal = mix(self.normal, normal, t);
             self.color = mix(self.color, color, t);
+            if t > 0.5 {
+                self.limb = limb;
+            }
         } else if ahead > 0.0 {
             *self = Sample {
                 near,
@@ -677,6 +689,7 @@ impl Sample {
                 color,
                 shadow: 0.0,
                 what: flesh.id,
+                limb,
             };
         }
     }

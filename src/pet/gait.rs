@@ -6,11 +6,11 @@
 //! 2015 (PMC4469368). They are in centimetres, as measured there; the pet is
 //! compared to a real mouse by the length of the trunk.
 
-use super::ease;
+use super::{ease, gallop};
 use std::f32::consts::{PI, TAU};
 
 /// The trunk of a real mouse, in centimetres.
-const TRUNK: f32 = 5.9;
+pub(super) const TRUNK_CM: f32 = 5.9;
 /// Real mice take no more strides than this per second, and more would only
 /// alias into a flicker on a display of 60 Hz. The feet slide beyond it.
 const MOST_STRIDES: f32 = 10.5;
@@ -89,7 +89,7 @@ pub(crate) struct Gait {
     speed: f32,
     /// How much of the current stride is done, from 0 to 1. It begins when the
     /// left hind foot lands.
-    done: f32,
+    pub done: f32,
     /// 0 when the feet are still, 1 when they are running.
     pub going: f32,
 }
@@ -98,14 +98,16 @@ impl Gait {
     /// `trunk` is in pixels at size 1.0, as are all other lengths.
     pub fn new(trunk: f32) -> Self {
         Self {
-            scale: trunk / TRUNK,
+            scale: trunk / TRUNK_CM,
             speed: 0.0,
             done: 0.0,
             going: 0.0,
         }
     }
 
-    pub fn update(&mut self, travelled: f32, dt: f32) {
+    /// `gallop` is how much it gallops instead, from 0 to 1. That has its own number of
+    /// strides, but the same beginning and end of each.
+    pub fn update(&mut self, travelled: f32, gallop: f32, dt: f32) {
         if dt == 0.0 {
             return;
         }
@@ -115,6 +117,7 @@ impl Gait {
         // the legs going for long.
         self.speed = self.speed.min(MANNERS[MANNERS.len() - 1].speed);
         let strides = (travelled / Manner::at(self.speed).stride).min(MOST_STRIDES * dt);
+        let strides = strides + (gallop::STRIDES_PER_SECOND * dt - strides) * gallop;
         self.done = (self.done + strides).fract();
         self.going += (f32::from(self.speed > 2.0) - self.going) * ease(16.0, dt);
     }
@@ -176,9 +179,9 @@ mod tests {
     /// A mouse whose pixels are centimetres and that has run long enough to do so
     /// evenly.
     fn running(speed: f32) -> Gait {
-        let mut gait = Gait::new(TRUNK);
+        let mut gait = Gait::new(TRUNK_CM);
         for _ in 0..2000 {
-            gait.update(speed * DT, DT);
+            gait.update(speed * DT, 0.0, DT);
         }
         gait
     }
@@ -198,7 +201,7 @@ mod tests {
         let mut gait = running(speed);
         (0..1000)
             .map(|_| {
-                gait.update(speed * DT, DT);
+                gait.update(speed * DT, 0.0, DT);
                 feet(&gait).map(|foot| foot.up == 0.0)
             })
             .collect()
@@ -214,7 +217,7 @@ mod tests {
             let mut gait = running(speed);
             for _ in 0..1000 {
                 let before = feet(&gait);
-                gait.update(speed * DT, DT);
+                gait.update(speed * DT, 0.0, DT);
                 for (before, after) in before.iter().zip(feet(&gait)) {
                     if before.up == 0.0 && after.up == 0.0 && after.ahead < before.ahead {
                         let slid = after.ahead - before.ahead + speed * DT;

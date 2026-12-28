@@ -1,4 +1,5 @@
 use super::*;
+use std::f32::consts::TAU;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 
@@ -19,7 +20,12 @@ fn run(pet: &mut Pet, seconds: f32, cursor: Vec2) {
 fn assert_intact(pet: &Pet) {
     let build = pet.build;
     assert!((pet.nose.distance(pet.neck) - build.head).abs() < 0.01);
-    assert!((pet.neck.distance(pet.rump) - build.trunk).abs() < 0.01);
+    let mut joint = pet.neck;
+    for next in pet.back.into_iter().chain([pet.rump]) {
+        let link = build.trunk / LINKS as f32;
+        assert!((joint.distance(next) - link).abs() < 0.01);
+        joint = next;
+    }
     for pair in pet.tail.windows(2) {
         assert!((pair[0].distance(pair[1]) - build.tail_segment).abs() < 0.01);
     }
@@ -287,23 +293,27 @@ fn grooming_is_a_smooth_motion() {
 }
 
 #[test]
-fn scrolling_puts_it_into_a_wheel_for_a_while() {
+fn scrolling_makes_it_run_on_the_spot_for_a_while() {
     let mut pet = pet(Role::Pointer);
     let here = Vec2::new(500.0, 500.0);
     pet.update(FRAME, here, &[Event::Scroll(1)]);
     // Hyprland reports scrolling every 0.3 s at most.
-    for _ in 0..3 {
-        run(&mut pet, 0.3, here);
+    for i in 0..6 {
+        for _ in 0..18 {
+            pet.update(FRAME, here, &[]);
+            // It has to turn round first.
+            assert!(i < 4 || pet.run > gallop::SPEED * 0.9, "{}", pet.run);
+            assert_eq!(pet.tip(), here);
+            assert_eq!(pet.frame_budget(), None);
+            assert_intact(&pet);
+        }
         pet.update(FRAME, here, &[Event::Scroll(1)]);
     }
-    assert!(pet.wheel() > 0.95);
-    assert!(pet.wheel_speed > WHEEL_SPEED * 0.9);
-    assert_eq!(pet.tip(), here);
-    assert_eq!(pet.frame_budget(), None);
-    assert_intact(&pet);
+    assert!(pet.gait.going > 0.95);
 
-    run(&mut pet, 2.0, here);
-    assert_eq!(pet.wheel(), 0.0);
+    run(&mut pet, 1.5, here);
+    assert_eq!(pet.run, 0.0);
+    assert!(pet.gait.going < 0.02);
     assert!(pet.frame_budget().is_some());
 }
 
@@ -315,35 +325,138 @@ fn it_runs_to_where_the_user_scrolls() {
         for i in (0..60).rev() {
             pet.update(FRAME, here - start * i as f32 * 5.0, &[]);
         }
-        let mut side = None;
-        // Down, up, and down again, without leaving the wheel.
+        // Down, up, and down again, without a rest.
         for way in [1, -1, 1] {
-            for _ in 0..2 {
+            for time in [0.3, 0.3, 0.2] {
                 pet.update(FRAME, here, &[Event::Scroll(way)]);
-                run(&mut pet, 0.3, here);
+                run(&mut pet, time, here);
             }
-            assert!(pet.wheel() > 0.9);
-            let heading = (pet.nose - pet.neck).normalize();
-            assert!(heading.y * way as f32 > 0.99, "{way}: {heading}");
-            // The stand stays on the side where it is.
-            let last = side.replace(heading.x.signum());
-            assert!(last.is_none_or(|last| last == heading.x.signum()));
+            for (from, to) in [(pet.neck, pet.nose), (pet.rump, pet.neck)] {
+                let heading = (to - from).normalize();
+                // It may have to get back to the cursor yet.
+                assert!(heading.y * way as f32 > 0.9, "{way}: {heading}");
+            }
             assert_intact(&pet);
         }
     }
 }
 
+/// Runs down the screen and turns round after a second. Calls `check` for every frame
+/// since, with the time and with how far the feet that stand went on the ground. The
+/// page only moves up and down.
+fn turn_round(settings: Settings, mut check: impl FnMut(&Pet, f32, &[Vec2])) {
+    let here = Vec2::new(500.0, 500.0);
+    let dt = Duration::from_secs_f32(1.0 / 240.0);
+    let mut pet = Pet::new(settings, here);
+    for i in 0..480 {
+        let scroll = [Event::Scroll(if i < 240 { 1 } else { -1 })];
+        let (feet, aside) = (pet.feet, pet.run_aside);
+        pet.update(dt, here, if i % 60 == 0 { &scroll } else { &[] });
+        if i >= 240 {
+            let aside = Vec2::X * (pet.run_aside - aside);
+            let went: Vec<_> = (feet.iter().zip(&pet.feet))
+                .filter(|(a, b)| a.up == 0.0 && b.up == 0.0)
+                .map(|(a, b)| b.at - a.at + aside)
+                .collect();
+            check(&pet, (i - 239) as f32 * dt.as_secs_f32(), &went);
+        }
+    }
+}
+
 #[test]
-fn it_leaves_the_wheel_when_the_pointer_moves_on() {
+fn it_turns_round_on_feet_that_stand_still() {
+    for (head, plumpness) in [
+        (0.32, 0.5),
+        (0.28, 0.0),
+        (0.28, 1.0),
+        (0.45, 0.0),
+        (0.45, 1.0),
+    ] {
+        let settings = Settings {
+            head,
+            plumpness,
+            ..Settings::default()
+        };
+        let mut pairs = 0;
+        turn_round(settings, |_, time, slid| {
+            for slid in slid {
+                assert!(slid.x.abs() < 0.05, "{time}: {slid}, {settings:?}");
+            }
+            for two in slid.windows(2) {
+                pairs += 1;
+                assert!(
+                    two[0].distance(two[1]) < 0.05,
+                    "{time}: {two:?}, {settings:?}"
+                );
+            }
+        });
+        assert!(pairs > 50, "{pairs}");
+    }
+}
+
+#[test]
+fn its_head_turns_round_first_and_its_rump_last() {
+    let mut round = [0.0; 3];
+    let (mut farthest, mut back) = (0.0f32, 0.0);
+    turn_round(Settings::default(), |pet, time, _| {
+        let parts = [
+            pet.nose - pet.neck,
+            pet.neck - pet.back[0],
+            pet.back[LINKS - 2] - pet.rump,
+        ];
+        for (round, part) in round.iter_mut().zip(parts) {
+            if part.y > 0.0 {
+                *round = time;
+            }
+        }
+        farthest = farthest.max(pet.run_aside.abs());
+        if pet.run_aside.abs() > 4.0 {
+            back = time;
+        }
+    });
+    assert!(round.is_sorted(), "{round:?}");
+    // About three strides.
+    assert!((0.4..0.7).contains(&round[2]), "{round:?}");
+    // It cannot turn within its own length without leaving the cursor.
+    assert!(farthest < 24.0, "{farthest}");
+    assert!(back < 0.8, "{back}");
+}
+
+#[test]
+fn its_nose_does_not_stay_behind_when_the_pointer_moves_while_it_runs() {
+    let mut pet = pet(Role::Pointer);
+    let mut at = Vec2::new(500.0, 500.0);
+    let mut before = 0.0;
+    for i in 0..150 {
+        at.x += 2.5;
+        let scroll = [Event::Scroll(-1)];
+        let events = if i % 18 == 0 && i < 54 {
+            &scroll[..]
+        } else {
+            &[]
+        };
+        pet.update(FRAME, at, events);
+        assert!((pet.run_aside - before).abs() < 4.0, "it jumps");
+        before = pet.run_aside;
+        assert!(i < 20 || before.abs() < 6.0, "{i}: {before}");
+    }
+    assert_eq!(before, 0.0);
+}
+
+#[test]
+fn it_stops_running_on_the_spot_when_the_pointer_moves_on() {
     let mut pet = pet(Role::Pointer);
     let here = Vec2::new(500.0, 500.0);
-    pet.update(FRAME, here, &[Event::Scroll(1)]);
+    // This is about where it looks to.
+    pet.update(FRAME, here, &[Event::Scroll(-1)]);
     run(&mut pet, 0.3, here);
-    assert!(pet.wheel() > 0.9);
-    for i in 0..25 {
+    assert!(pet.run > gallop::SPEED * 0.9);
+    for i in 0..20 {
         pet.update(FRAME, here + Vec2::X * 10.0 * i as f32, &[]);
     }
-    assert!(pet.wheel() < 0.1);
+    assert!(pet.run < gallop::SPEED * 0.1, "{}", pet.run);
+    let heading = (pet.nose - pet.neck).normalize();
+    assert!(heading.x > 0.98, "{heading}");
 }
 
 #[test]
@@ -368,6 +481,7 @@ fn the_tail_trails_calmly() {
         "it moves by {travelled} while the mouse rests"
     );
 }
+
 /// Clicks the wheel at the start of each of the `presses`, given in seconds, and says
 /// when the mouse lands and when it is back on its feet.
 fn falls(presses: &[f32], speed: f32) -> (Vec<f32>, f32) {
@@ -418,19 +532,105 @@ fn it_gets_up_faster_when_the_pointer_moves_on() {
 }
 
 #[test]
-fn the_wheel_waits_until_it_is_back_on_its_feet() {
-    let mut pet = pet(Role::Pointer);
+fn it_does_not_run_while_it_sits_but_gets_up_faster_to_do_so() {
     let here = Vec2::new(500.0, 500.0);
-    pet.update(FRAME, here, &[Event::Scroll(1)]);
-    run(&mut pet, 0.6, here);
-    pet.update(FRAME, here, &[Event::Press(Button::Middle)]);
-    run(&mut pet, 0.6, here);
-    // It cannot run while it sits.
-    assert!(pet.wheel_speed < 0.2, "{}", pet.wheel_speed);
-    while pet.pratfall > 0.0 {
-        assert!(pet.wheel() > 0.9, "{}", pet.wheel());
-        pet.update(FRAME, here, &[]);
+    // How long it takes to get up after a click while it runs, if the user scrolls on.
+    let fall = |scrolls: bool| {
+        let mut pet = pet(Role::Pointer);
+        for _ in 0..2 {
+            pet.update(FRAME, here, &[Event::Scroll(1)]);
+            run(&mut pet, 0.3, here);
+        }
+        pet.update(FRAME, here, &[Event::Press(Button::Middle)]);
+        let mut frames = 1;
+        while pet.pratfall > 0.0 {
+            let scroll = [Event::Scroll(1)];
+            let events = if scrolls && frames % 18 == 0 {
+                &scroll[..]
+            } else {
+                &[]
+            };
+            pet.update(FRAME, here, events);
+            frames += 1;
+            let sits = pet.pratfall_progress() > pratfall::LANDED;
+            assert!(!sits || pet.run < 0.1 * gallop::SPEED, "{}", pet.run);
+        }
+        run(&mut pet, 0.2, here);
+        assert_eq!(pet.run > 0.8 * gallop::SPEED, scrolls, "{}", pet.run);
+        frames as f32 * FRAME.as_secs_f32()
+    };
+    let (usual, hurried) = (fall(false), fall(true));
+    assert!((usual - pratfall::TIME).abs() < 0.05, "{usual}");
+    assert!(hurried < 0.75, "{hurried}");
+}
+
+#[test]
+fn it_turns_round_the_way_that_the_pointer_already_pulls_it() {
+    for drift in [-100.0, -40.0, 40.0, 100.0] {
+        let mut pet = pet(Role::Pointer);
+        for i in 0..150 {
+            // Down for a second, and then up while the pointer drifts to the side.
+            let scroll = [Event::Scroll(if i < 60 { -1 } else { 1 })];
+            let events = if i % 6 == 0 { &scroll[..] } else { &[] };
+            let aside = drift * (i as f32 - 48.0).max(0.0) * FRAME.as_secs_f32();
+            pet.update(FRAME, Vec2::new(aside, 0.0), events);
+            let chest = (pet.neck - pet.back[0]).normalize();
+            let round = chest.y * pet.run_down;
+            assert!(i < 95 || round > 0.7, "{drift}: {round}, {i}");
+        }
     }
-    run(&mut pet, 1.5, here);
-    assert_eq!(pet.wheel(), 0.0);
+}
+
+#[test]
+fn its_nose_stays_near_the_cursor_however_often_the_user_scrolls_back() {
+    for heading in [0.0, 180.0] {
+        let mut pet = pet(Role::Pointer);
+        let way = Vec2::from_angle(f32::to_radians(heading)) * 5.0;
+        for i in 0..60 {
+            pet.update(FRAME, way * i as f32, &[]);
+        }
+        for i in 0..300 {
+            let scroll = [Event::Scroll(if i % 2 == 0 { 1 } else { -1 })];
+            pet.update(FRAME, way * 59.0, &scroll);
+            let aside = pet.pose().aside;
+            assert!(aside.abs() < 50.1, "{aside}, {i}, {heading}");
+        }
+    }
+}
+
+#[test]
+fn its_feet_and_its_back_are_at_the_same_point_of_the_stride() {
+    let mut pet = pet(Role::Pointer);
+    let (mut landings, mut swung) = (0, false);
+    for i in 0..240 {
+        let scroll = [Event::Scroll(1)];
+        pet.update(FRAME, Vec2::ZERO, if i % 6 == 0 { &scroll } else { &[] });
+        let pose = pet.pose();
+        let swings = pose.feet[0].up > 0.0;
+        if i > 60 && swung && !swings {
+            // This foot lands when the stride begins, which was less than a frame ago.
+            let late = pose.gait.done / gallop::STRIDES_PER_SECOND / FRAME.as_secs_f32();
+            assert!(late < 1.01, "{late} frames");
+            landings += 1;
+        }
+        swung = swings;
+    }
+    assert!(landings > 10, "{landings}");
+}
+
+#[test]
+fn no_foot_stays_behind_when_the_pointer_leaps() {
+    for later in 0..12 {
+        let mut pet = pet(Role::Pointer);
+        for i in 0..60 + later {
+            let scroll = [Event::Scroll(1)];
+            pet.update(FRAME, Vec2::ZERO, if i % 6 == 0 { &scroll } else { &[] });
+        }
+        for _ in 0..30 {
+            pet.update(FRAME, Vec2::X * 3000.0, &[]);
+            for foot in &pet.feet {
+                assert!(foot.at.length() < 60.0, "{}, {later}", foot.at);
+            }
+        }
+    }
 }

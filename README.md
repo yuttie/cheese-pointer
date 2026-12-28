@@ -15,7 +15,7 @@ corners and trails its tail.
 | drag | carries a piece of cheese until you let go |
 | click the right button | squeaks |
 | click the wheel | hops there, lands on its bottom with its tail between its legs, and hops back |
-| scroll | runs in a wheel, down the page or up |
+| scroll | gallops on the spot, down the page or up, and turns round when you scroll back |
 | do nothing | grooms itself, then curls up and sleeps |
 
 ## Requirements
@@ -73,9 +73,6 @@ size = 1.0         # 0.5 to 6
 head = 0.32        # its share of the length, 0.28 (grown up) to 0.45 (cartoon)
 plumpness = 0.5    # 0 (slim) to 1 (as round as a hamster)
 fur = "gray"       # gray, white, brown, black, cream or "#rrggbb"
-wheel = "orange"   # orange, blue, yellow, mint, pink, purple, red, teal, cream,
-                   # white or "#rrggbb"
-stand = "teal"     # the same colours; if left out, one that goes with the wheel
 sleep_after = 20   # seconds
 follow = false     # true: keep the normal cursor, the mouse runs after it
 cheese = false     # true: the cursor is a piece of cheese, the mouse runs after it
@@ -102,6 +99,9 @@ is killed. It changes no settings of Windows.
   shapes that programs ask for, such as the text beam or resize arrows, are not
   shown. Use `follow` without `cheese` if you need them.
 - Being drawn by a program, it lags the hardware cursor by a frame or two.
+- It cannot turn round within its own length. When it has to do so to run where you
+  scroll, its nose is beside the point you click with for less than a second, usually by
+  up to 20 pixels (at size 1), and by up to 35 if you change your mind halfway.
 - It appears in screenshots and recordings.
 - There is no sound.
 - Scrolling with a touchpad is untested, on Linux as well as on Windows.

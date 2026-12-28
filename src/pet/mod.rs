@@ -10,8 +10,10 @@
 
 mod build;
 mod gait;
+pub(crate) mod gallop;
 mod particles;
 pub(crate) mod pratfall;
+mod spine;
 
 pub use particles::{Kind as ParticleKind, Particle};
 
@@ -20,7 +22,10 @@ pub(crate) use build::Build;
 use gait::Gait;
 use glam::Vec2;
 use particles::Rng;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use pratfall::track;
+use spine::LINKS;
+pub(crate) use spine::Spine;
+use std::f32::consts::TAU;
 use std::time::Duration;
 
 pub const TAIL_JOINTS: usize = 11;
@@ -29,6 +34,11 @@ pub const TAIL_JOINTS: usize = 11;
 const MAX_BEND: f32 = 1.15;
 /// The same while curled up asleep.
 const CURLED_BEND: f32 = 1.75;
+/// How far each link of the trunk may turn against the one before it when it runs on
+/// the spot. Otherwise, the trunk is stiff.
+const TRUNK_BEND: f32 = 0.5;
+/// Where the hip joints are along the trunk.
+pub(crate) const HIPS: f32 = 0.72;
 
 /// How far each joint of the tail may turn, which keeps it from kinking.
 const TAIL_BEND: f32 = 0.42;
@@ -53,9 +63,6 @@ const CHEESE_MIDDLE: Vec2 = Vec2::new(12.0, 17.0);
 const CHEESE_STOP: f32 = 19.0;
 const CHEESE_START: f32 = 34.0;
 
-/// Of the wheel's inside, at size 1.0.
-pub(crate) const WHEEL_RADIUS: f32 = 33.0;
-
 const DRAG_THRESHOLD: f32 = 6.0;
 /// How long it takes to get the cheese out, and to eat it up, in seconds.
 const BITE: f32 = 0.25;
@@ -67,17 +74,18 @@ pub(crate) const POKED: f32 = 0.33;
 /// When it may draw back for the next one.
 const POKE_AGAIN: f32 = 0.42;
 
-/// How long the wheel stays after the last scroll event. Hyprland reports
+/// How long it goes on running after the last scroll event. Hyprland reports
 /// scrolling at most every 0.3 s by default, so this has to bridge that.
-const WHEEL_STAY: f32 = 0.9;
-/// The angular speed of the wheel at full run, in radians per second.
-const WHEEL_SPEED: f32 = 9.5;
-/// A nose faster than this, in ground pixels per second, leaves the wheel.
-const WHEEL_ESCAPE: f32 = 320.0;
-/// In the wheel the mouse runs straight down or up the screen, in radians from the
-/// side. The little that is missing tells the mouse which way to turn round. The rim
-/// needs it too: its stroke has gaps when it is seen exactly edge-on.
-const WHEEL_YAW: f32 = FRAC_PI_2 - 0.01;
+const RUN_ON: f32 = 0.65;
+/// To run the other way, it turns its head first, by so many radians per second. Its
+/// forelegs step after it.
+const RUN_LOOK: f32 = 11.0;
+/// How much of its speed is left when it has to turn round completely.
+const RUN_TURN: f32 = 0.2;
+/// How far beside the cursor its nose gets at most, however often the user scrolls back.
+const MAX_ASIDE: f32 = 50.0;
+/// A nose faster than this, in ground pixels per second, has something else to do.
+const RUN_ESCAPE: f32 = 320.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -149,6 +157,8 @@ pub struct Pet {
     pub(crate) nose: Vec2,
     pub(crate) neck: Vec2,
     pub(crate) rump: Vec2,
+    /// The joints between those two.
+    back: [Vec2; LINKS - 1],
     pub(crate) tail: [Vec2; TAIL_JOINTS],
     /// How far each link of the tail is turned against the one before.
     tail_bends: [f32; TAIL_JOINTS],
@@ -183,12 +193,21 @@ pub struct Pet {
     /// The side on which the tail sweeps over the ground, as a factor.
     tail_side: f32,
 
-    /// 0 is no wheel, 1 is a mouse inside a wheel; `wheel_left` counts down.
-    wheel: f32,
-    wheel_left: f32,
-    wheel_angle: f32,
-    wheel_speed: f32,
-    wheel_heading: Vec2,
+    /// While the user scrolls, it runs on the spot: the ground slides away below it, as
+    /// if it was the page. This is how fast it runs over that, in lengths of its trunk
+    /// per second, and `gallop` is how much its body takes part in that, from 0 to 1.
+    /// `run_down` is where it wants to, 1 for down the screen and -1 for up.
+    run: f32,
+    gallop: f32,
+    feet: gallop::Feet,
+    /// How far its nose is to the right of the cursor, on the ground. The page does not
+    /// move to the side, so neither may the feet that it turns round on.
+    run_aside: f32,
+    /// Which way round it goes if both are as long, as a factor. It is 0 while it looks
+    /// where it runs, and will take the shorter one.
+    run_side: f32,
+    run_down: f32,
+    run_left: f32,
 
     held_from: Option<Vec2>,
     carrying: bool,
@@ -222,6 +241,7 @@ impl Pet {
             nose: at,
             neck,
             rump,
+            back: std::array::from_fn(|i| neck.lerp(rump, (i + 1) as f32 / LINKS as f32)),
             tail,
             tail_bends: [0.0; TAIL_JOINTS],
             speed: 0.0,
@@ -241,11 +261,13 @@ impl Pet {
             squeak: 0.0,
             startle: 0.0,
             next_z: 0.0,
-            wheel: 0.0,
-            wheel_left: 0.0,
-            wheel_angle: 0.0,
-            wheel_speed: 0.0,
-            wheel_heading: Vec2::from_angle(WHEEL_YAW),
+            run: 0.0,
+            gallop: 0.0,
+            feet: Default::default(),
+            run_aside: 0.0,
+            run_side: 1.0,
+            run_down: 1.0,
+            run_left: 0.0,
             held_from: None,
             carrying: false,
             bite: 0.0,
@@ -284,8 +306,8 @@ impl Pet {
         for event in events {
             self.react(*event);
         }
-        if self.speed > WHEEL_ESCAPE || self.carrying {
-            self.wheel_left = 0.0;
+        if self.speed > RUN_ESCAPE {
+            self.run_left = 0.0;
         }
         if let Some(from) = self.held_from
             && !self.carrying
@@ -298,8 +320,7 @@ impl Pet {
         let change = if self.carrying { dt } else { -dt } / BITE;
         self.bite = (self.bite + change).clamp(0.0, 1.0);
 
-        self.update_wheel(dt);
-        self.update_gait(moved, dt);
+        self.update_run(dt);
         self.update_curl(dt);
         self.update_groom(dt);
         if self.poke_again && self.poke_progress() >= POKE_AGAIN {
@@ -317,7 +338,7 @@ impl Pet {
             &mut self.chomp,
             &mut self.squeak,
             &mut self.startle,
-            &mut self.wheel_left,
+            &mut self.run_left,
         ] {
             *timer = (*timer - dt).max(0.0);
         }
@@ -332,6 +353,7 @@ impl Pet {
         let by = camera::to_ground(by);
         let joints = [&mut self.nose, &mut self.neck, &mut self.rump];
         for place in (joints.into_iter())
+            .chain(&mut self.back)
             .chain(&mut self.tail)
             .chain(&mut self.held_from)
         {
@@ -391,16 +413,9 @@ impl Pet {
             },
             Event::Release(_) => {},
             Event::Scroll(way) => {
-                // The stand keeps its side for as long as there is a wheel.
-                if self.wheel == 0.0 {
-                    // Turn to whichever side is closer.
-                    let side = if self.nose.x > self.neck.x { 1.0 } else { -1.0 };
-                    self.wheel_heading.x = side * WHEEL_YAW.cos();
-                }
-                // It runs to where the user is going. The floor of the wheel moves the
-                // other way then, along with the page, as if the wheel stood on it.
-                self.wheel_heading.y = way.signum() as f32 * WHEEL_YAW.sin();
-                self.wheel_left = WHEEL_STAY;
+                // It runs to where the user is going.
+                self.run_down = if way < 0 { -1.0 } else { 1.0 };
+                self.run_left = RUN_ON;
             },
         }
     }
@@ -415,27 +430,28 @@ impl Pet {
         }
     }
 
-    fn update_wheel(&mut self, dt: f32) {
-        let wanted = self.wheel_left > 0.0;
-        let rate = if wanted { 13.0 } else { 9.0 };
-        self.wheel += (f32::from(wanted) - self.wheel) * ease(rate, dt);
-        // Its lines overlap, so it can still be seen when it is almost gone.
-        if !wanted && self.wheel < 0.001 {
-            self.wheel = 0.0;
-        }
-        // Slow down before it goes, so that it is seen to have been turning. It cannot
-        // run while it sits, either.
-        let running = self.wheel_left > 0.25 && self.pratfall == 0.0;
-        let target = if running { WHEEL_SPEED } else { 0.0 };
-        self.wheel_speed += (target - self.wheel_speed) * ease(7.0, dt);
-        self.wheel_angle = (self.wheel_angle + self.wheel_speed * dt).rem_euclid(TAU);
+    /// Whether it wants to run on the spot, and can. It cannot while it sits.
+    fn runs(&self) -> bool {
+        self.run_left > 0.0 && self.pratfall == 0.0
     }
 
-    fn update_gait(&mut self, moved: f32, dt: f32) {
-        let s = self.settings.size;
-        let treading = self.wheel_speed * self.wheel;
-        let travelled = moved + treading * WHEEL_RADIUS * s * dt;
-        self.gait.update(travelled / s, dt);
+    fn update_run(&mut self, dt: f32) {
+        let target = if self.runs() {
+            // It is slow until its hind legs have come round.
+            let back = self.back[LINKS - 2] - self.rump;
+            let round = 0.5 + 0.5 * back.normalize_or_zero().y * self.run_down;
+            gallop::SPEED * (RUN_TURN + (1.0 - RUN_TURN) * round * round)
+        } else {
+            0.0
+        };
+        // It stops faster than it gets going.
+        let rate = if target < self.run { 30.0 } else { 12.0 };
+        self.run += (target - self.run) * ease(rate, dt);
+        let rate = if self.runs() { 14.0 } else { 9.0 };
+        self.gallop += (f32::from(self.runs()) - self.gallop) * ease(rate, dt);
+        if !self.runs() && self.gallop < 0.002 {
+            (self.run, self.gallop, self.run_aside) = (0.0, 0.0, 0.0);
+        }
     }
 
     fn update_curl(&mut self, dt: f32) {
@@ -449,6 +465,10 @@ impl Pet {
         if !asleep && self.curl < 0.002 {
             self.curl = 0.0;
         }
+    }
+
+    fn most_bend(&self) -> f32 {
+        MAX_BEND + (CURLED_BEND - MAX_BEND) * self.curl
     }
 
     /// The signed angle from the direction of the body to that of the head.
@@ -467,17 +487,14 @@ impl Pet {
             self.tail[TAIL_JOINTS - 1] - self.rump,
         );
         self.tail_side = if back.perp_dot(tail) < 0.0 { -1.0 } else { 1.0 };
-        if self.wheel_left > 0.0 {
-            // The wheel stays until it is back on its feet.
-            self.wheel_left = self.wheel_left.max(pratfall::TIME);
-        }
+        self.run_left = 0.0;
     }
 
     fn update_pratfall(&mut self, dt: f32) {
         // Nothing can speed up a fall, but it gets up faster if it has to go on.
         let landed = self.pratfall_progress() > pratfall::LANDED;
         let hurry = match landed {
-            true if self.pratfall_again => 1.0,
+            true if self.pratfall_again || self.run_left > 0.0 => 1.0,
             true => self.hurry(),
             false => 0.0,
         };
@@ -499,30 +516,98 @@ impl Pet {
 
     /// Lets the body and the tail follow the nose, which has moved from `old`.
     fn follow_nose(&mut self, old: Vec2, dt: f32) {
+        let (new, s) = (self.nose, self.settings.size);
+        let run = self.run * self.build.trunk * s * dt;
+        let travelled = new.distance(old) + run;
+        self.gait.update(travelled / s, self.gallop, dt);
         // In steps that are short compared to the head. Turning back, the nose would
         // jump over the neck otherwise, and the body to the other side.
-        let step = 1.5 * self.settings.size;
-        let steps = (self.nose.distance(old) / step).ceil().clamp(1.0, 100.0);
-        let new = self.nose;
+        let steps = (travelled / (1.5 * s)).ceil().clamp(1.0, 100.0);
+        let mut over_ground = new - old;
+        let mut way = Vec2::ZERO;
+        if self.gallop > 0.0 {
+            // The pointer takes the nose along if it moves, and the feet with it. They
+            // would stay behind otherwise and stretch the legs out to the side.
+            let rest = if self.runs() { 0.0 } else { 9.0 * dt };
+            let back = -self.run_aside * (1.0 - (-rest - new.distance(old) / (6.0 * s)).exp());
+            self.run_aside += back;
+            if new == old {
+                over_ground.x += back;
+            }
+        }
         for i in 1..=steps as usize {
+            if self.gallop > 0.0 {
+                self.nose = old.lerp(new, (i - 1) as f32 / steps);
+                let (step, got) = self.run_on(run / steps, dt / steps);
+                way = step;
+                over_ground += got;
+            }
             self.nose = old.lerp(new, i as f32 / steps);
-            // The wheel is carried along with the mouse in it, without turning.
-            let carried = (new - old) / steps * self.wheel;
-            self.neck += carried;
-            self.rump += carried;
             self.update_spine(dt / steps);
             self.update_tail(dt / steps);
         }
         self.nose = new;
+        if self.gallop > 0.0 {
+            let (spine, speed) = (self.spine(), self.run * self.build.trunk);
+            let (feet, done) = (&mut self.feet, self.gait.done);
+            gallop::step(feet, &self.build, &spine, done, over_ground / s, speed, way);
+        } else {
+            self.feet = gallop::rest(&self.build, &self.spine());
+        }
+    }
+
+    /// Runs on by a `step`, after which the nose is as far up or down the screen as
+    /// before. Says which way that was and how far the nose got over the ground.
+    fn run_on(&mut self, step: f32, dt: f32) -> (Vec2, Vec2) {
+        let s = self.settings.size;
+        let chest = (self.neck - self.back[0]).normalize_or(Vec2::NEG_Y);
+        let head = (self.nose - self.neck).normalize_or(chest);
+        let bend = chest.angle_to(head);
+        // Its nose has to get back to the cursor.
+        let back = (-self.run_aside / (25.0 * s)).clamp(-0.9, 0.9);
+        let mut left = head.angle_to(Vec2::new(back, self.run_down));
+        if left.abs() < 0.5 {
+            self.run_side = 0.0;
+        } else if left.abs() < 2.6 || self.run_side == 0.0 {
+            self.run_side = if left < 0.0 { -1.0 } else { 1.0 };
+        } else if left * self.run_side < 0.0 {
+            left += TAU * self.run_side;
+        }
+        let most = if self.runs() { RUN_LOOK * dt } else { 0.0 };
+        let limit = self.most_bend();
+        let look = (bend + left.clamp(-most, most)).clamp(-limit, limit);
+        let head = Vec2::from_angle(look).rotate(chest);
+        // It turns while its back is bent.
+        let push = 1.0 + 0.8 * look.sin().abs() * gallop::bent(self.gait.done + 0.06);
+        let neck = self.neck + head * step * push;
+        let nose = neck + head * self.build.head * s;
+        let got = nose - self.nose;
+        self.run_aside = (self.run_aside + got.x).clamp(-MAX_ASIDE * s, MAX_ASIDE * s);
+        self.neck = neck;
+        for place in [&mut self.neck, &mut self.rump]
+            .into_iter()
+            .chain(&mut self.back)
+            .chain(&mut self.tail)
+        {
+            *place -= got;
+        }
+        (head, got)
+    }
+
+    /// The line of its back at size 1.0, seen from the tip of the nose.
+    pub(crate) fn spine(&self) -> Spine {
+        let place = |p: Vec2| (p - self.nose) / self.settings.size;
+        let mut joints = [place(self.neck); LINKS + 1];
+        for (joint, at) in joints[1..].iter_mut().zip(self.back) {
+            *joint = place(at);
+        }
+        joints[LINKS] = place(self.rump);
+        let head = (self.nose - self.neck).normalize_or(Vec2::NEG_Y);
+        Spine::new(head, joints, self.build.trunk)
     }
 
     fn update_spine(&mut self, dt: f32) {
         let s = self.settings.size;
-        let into_wheel = if self.wheel_left > 0.0 {
-            ease(15.0, dt)
-        } else {
-            0.0
-        };
         let mut head = (self.nose - self.neck).normalize_or(Vec2::NEG_Y);
         // Pushed back in a perfectly straight line, it would never begin to turn round.
         let pushed = 1.0 - self.nose.distance(self.neck) / (self.build.head * s);
@@ -532,25 +617,42 @@ impl Pet {
             -1.0
         };
         head = Vec2::from_angle(0.05 * side * pushed.max(0.0)).rotate(head);
-        let turn = head.angle_to(self.wheel_heading) * into_wheel;
-        head = Vec2::from_angle(turn).rotate(head);
         self.neck = self.nose - head * self.build.head * s;
-        let body = (self.neck - self.rump).normalize_or(head);
 
-        let limit = MAX_BEND + (CURLED_BEND - MAX_BEND) * self.curl;
+        let limit = self.most_bend();
+        let link = self.build.trunk * s / LINKS as f32;
+        if self.gallop > 0.0 {
+            // Every link follows the one before it.
+            let (mut before, mut forward) = (self.neck, head);
+            for (i, joint) in self.back.iter_mut().chain([&mut self.rump]).enumerate() {
+                let most = if i == 0 {
+                    limit
+                } else {
+                    TRUNK_BEND * self.gallop
+                };
+                let bend = forward.angle_to((before - *joint).normalize_or(forward));
+                forward = Vec2::from_angle(bend.clamp(-most, most)).rotate(forward);
+                *joint = before - forward * link;
+                before = *joint;
+            }
+            return;
+        }
+        let body = (self.neck - self.rump).normalize_or(head);
         let mut bend = body.angle_to(head);
         if self.curl > 0.0 && self.mood() == Mood::Asleep {
             bend += (self.curl_side * CURLED_BEND - bend) * self.curl * ease(7.7, dt);
         }
-        let bend = bend.clamp(-limit, limit) * (1.0 - into_wheel);
-        let body = Vec2::from_angle(-bend).rotate(head);
+        let body = Vec2::from_angle(-bend.clamp(-limit, limit)).rotate(head);
         self.rump = self.neck - body * self.build.trunk * s;
+        for (i, joint) in self.back.iter_mut().enumerate() {
+            *joint = self.neck - body * link * (i + 1) as f32;
+        }
     }
 
     fn update_tail(&mut self, dt: f32) {
         let s = self.settings.size;
         let rump = self.rump;
-        let back = (rump - self.neck).normalize_or(Vec2::Y);
+        let back = (rump - self.back[LINKS - 2]).normalize_or(Vec2::Y);
         let side = back.perp();
         let resting = (1.0 - self.gait.going) * (1.0 - self.curl);
 
@@ -636,8 +738,8 @@ impl Pet {
                 + self.chomp
                 + self.squeak
                 + self.startle
-                + self.wheel
-                + self.wheel_left
+                + self.gallop
+                + self.run_left
                 > 0.0
             || (self.mood() != Mood::Asleep && self.curl > 0.0)
             || self.particles.iter().any(|p| p.kind != ParticleKind::Z);
@@ -665,11 +767,6 @@ impl Pet {
     /// The tip of the nose on the screen.
     pub fn tip(&self) -> Vec2 {
         self.tip
-    }
-
-    /// 0 while there is no wheel, 1 when the mouse is well inside it.
-    pub fn wheel(&self) -> f32 {
-        self.wheel
     }
 
     /// Where the tip of the cheese is, if that is what the mouse runs after.
@@ -700,6 +797,10 @@ impl Pet {
         Pose {
             clock: self.clock,
             gait: self.gait,
+            gallop: self.gallop,
+            effort: 0.6 + 0.4 * self.run / gallop::SPEED,
+            feet: self.feet,
+            aside: self.run_aside / self.settings.size,
 
             curl: self.curl,
             poke: self.poke_progress(),
@@ -715,9 +816,6 @@ impl Pet {
             eyes_shut: asleep || (self.clock % 3.7) < 0.12,
             ears_back: (self.speed / 1800.0).min(1.0),
             bite: smooth(self.bite),
-            wheel: self.wheel,
-            wheel_angle: self.wheel_angle,
-            wheel_side: self.wheel_heading.x.signum(),
         }
     }
 }
@@ -725,6 +823,13 @@ impl Pet {
 pub(crate) struct Pose {
     pub clock: f32,
     pub gait: Gait,
+    /// How much its whole body takes part in the running, how much of an effort that
+    /// is, and where its feet are then.
+    pub gallop: f32,
+    pub effort: f32,
+    pub feet: gallop::Feet,
+    /// See [`Pet::run_aside`].
+    pub aside: f32,
     pub curl: f32,
     /// Progress from 0 to 1, where it stays when there is nothing to poke.
     pub poke: f32,
@@ -747,11 +852,6 @@ pub(crate) struct Pose {
     pub ears_back: f32,
     /// See [`Pet::bite`].
     pub bite: f32,
-    pub wheel: f32,
-    pub wheel_angle: f32,
-    /// 1 if the stand is behind the mouse when it looks to the right, -1 if that is so
-    /// when it looks to the left.
-    pub wheel_side: f32,
 }
 
 /// The fraction of the way to a target to cover in `dt` when approaching it at
