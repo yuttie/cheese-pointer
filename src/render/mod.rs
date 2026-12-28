@@ -2,7 +2,7 @@
 //!
 //! The mouse is a small 3D model of bones and flesh, seen by the
 //! [`camera`](crate::camera) and drawn by [`sculpt`]. What surrounds it, such
-//! as its wheel and shadow, is made of flat vector shapes. There are no image
+//! as its shadow, is made of flat vector shapes. There are no image
 //! assets, so everything is sharp at any scale.
 //!
 //! Models are built at size 1.0 around the ground below the nose.
@@ -12,7 +12,6 @@ mod canvas;
 mod cheese;
 mod mouse;
 mod sculpt;
-mod wheel;
 
 use crate::camera::project;
 use crate::pet::{ParticleKind, Pet, smooth};
@@ -20,13 +19,11 @@ use canvas::Canvas;
 use glam::{Vec2, Vec3};
 use std::str::FromStr;
 use tiny_skia::{Color, PixmapMut, Transform};
-pub use wheel::WheelColors;
 
 /// All the colours that the user can choose.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Look {
     pub coat: Coat,
-    pub wheel: WheelColors,
 }
 
 /// The colours of one animal, all derived from its fur.
@@ -144,13 +141,7 @@ pub fn draw(pet: &Pet, look: &Look, target: &mut PixmapMut, origin: Vec2, scale:
     };
     let mut canvas = Canvas::new(target, view);
 
-    if pose.wheel > 0.0 {
-        wheel::draw_behind(&mut canvas, &model.wheel, &look.wheel);
-    }
     model.draw(&mut canvas, &look.coat, &pose);
-    if pose.wheel > 0.0 {
-        wheel::draw_in_front(&mut canvas, &model.wheel, &look.wheel);
-    }
     particles(&mut canvas, pet, &edges);
 }
 

@@ -39,7 +39,6 @@ fn cut_out(pet: &Pet, coat: &str) -> Pixmap {
     let mut picture = Pixmap::new(side, side).unwrap();
     let look = Look {
         coat: coat.parse().unwrap(),
-        ..Look::default()
     };
     let origin = pet.tip() - Vec2::splat(reach);
     draw(pet, &look, &mut picture.as_mut(), origin, SCALE);

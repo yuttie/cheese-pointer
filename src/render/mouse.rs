@@ -6,10 +6,9 @@
 //! the length without the tail.
 //! Lengths are in logical pixels at size 1.0.
 
-use super::bones::{Back, Swing, Tail, lying, reach, upright};
+use super::bones::{Back, Swing, Tail, lying, reach};
 use super::canvas::{Canvas, disc, finish};
 use super::sculpt::{Ball, Corner, Flesh, Rgb, Sculpt, Tint, mix};
-use super::wheel::Wheel;
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project, seen_at};
 use crate::pet::pratfall::{self, LANDED, Posture, SEATED, tail_swing};
@@ -218,13 +217,11 @@ impl Spine {
 pub struct Model {
     /// The hot spot: the tip of the nose, except while it pokes at something.
     pub nose: Vec3,
-    pub wheel: Wheel,
     build: Build,
     /// The size of the head compared to its description.
     head_scale: f32,
     spine: Spine,
     tail: Tail,
-    in_wheel: f32,
     /// How much the trunk is flattened by lying down.
     squat: f32,
     /// How far the head is raised, in radians.
@@ -309,12 +306,10 @@ impl Model {
         let posture = pratfall::posture(pose.pratfall);
         let mut model = Self {
             nose: Vec3::ZERO,
-            wheel: Wheel::new(head, &build, pose),
             build,
             head_scale: build.head / HEAD_LENGTH,
             spine: Spine { head, body },
             tail: [Vec3::ZERO; TAIL_JOINTS],
-            in_wheel: pose.wheel,
             poke: poke(0.0, 0.0, 0.0),
             lean: Vec3::ZERO,
             back: bend(&build, &posture),
@@ -343,8 +338,7 @@ impl Model {
         model.raised = model.at(build.head, 0.0, up) - model.stand(build.head, 0.0, up);
         model.tail = model.swing_tail(pose, pet.tail.map(place));
         if posture.gone != 0.0 || posture.feet_gone != 0.0 {
-            // There is no room for that in the wheel.
-            let way = model.way_to_seat() * (1.0 - pose.wheel);
+            let way = model.way_to_seat();
             model.gone = way * posture.gone;
             model.feet_gone = way * (posture.feet_gone - posture.gone);
             for joint in &mut model.tail {
@@ -380,39 +374,23 @@ impl Model {
             let lying = places[i] + along.normalize_or_zero().perp() * bow;
             lying.extend(LYING + 2.5 * near(i, 4.0))
         });
-        let in_wheel: Tail = std::array::from_fn(|i| self.wheel.tail_joint(i, pose.clock));
         if pose.pratfall >= 1.0 {
-            return std::array::from_fn(|i| rest[i].lerp(in_wheel[i], pose.wheel));
+            return rest;
         }
         let swung = |along: f32| tail_swing(pose.pratfall, along);
-        let on_ground = Swing {
+        let swing = Swing {
             root: rest[0] + moved,
             // Where the nose is when the mouse stands there.
             target: self.nose.xy(),
             side: pose.tail_side,
             winding: self.posture.seated,
             swung: &swung,
-            ground: &|_| LYING,
+            ground: LYING,
         };
         // The higher its root, the more of it hangs in the air.
         let hanging = (4.0 + 0.4 * moved.z).clamp(4.0, 10.0);
         let hung = |i: usize| moved.z * near(i, hanging);
-        let links = lying(&rest, on_ground.back(), hung);
-        if pose.wheel == 0.0 {
-            return on_ground.tail(&links);
-        }
-        // Behind the rump, where the wheel gets steep, the tail rises by itself.
-        let rump = self.build.head + self.build.trunk;
-        let floor =
-            |at: Vec2| LYING + (self.wheel).floor((-at.dot(self.spine.head.forward)).min(rump));
-        let up_the_wheel = Swing {
-            root: in_wheel[0] + moved,
-            ground: &floor,
-            ..on_ground
-        };
-        let up_the_wheel = up_the_wheel.tail(&upright(&in_wheel, up_the_wheel.back()));
-        let on_ground = on_ground.tail(&links);
-        std::array::from_fn(|i| on_ground[i].lerp(up_the_wheel[i], pose.wheel))
+        swing.tail(&lying(&rest, swing.back(), hung))
     }
 
     /// A point of the body, `behind` the tip of the nose along the spine.
@@ -423,10 +401,9 @@ impl Model {
 
     /// The same for something that does not move along with the back.
     fn stand(&self, behind: f32, side: f32, up: f32) -> Vec3 {
-        let up = up * self.squat + self.in_wheel * self.wheel.floor(behind);
         self.spine
             .point(behind, behind - self.build.head, side)
-            .extend(up)
+            .extend(up * self.squat)
             + self.gone.extend(0.0)
     }
 
@@ -449,11 +426,10 @@ impl Model {
         let rest = Vec2::from_angle(self.pitch - self.poke.nod)
             .rotate(Vec2::new(NOSE.x, NOSE.z) * self.head_scale);
         let up = NECK_HEIGHT * self.build.girth + rest.y - nose.y + self.poke.up;
-        let floor = self.in_wheel * self.wheel.floor(nose.x - point.x);
         // Sitting, it turns around the neck instead.
         let point = Vec2::from_angle(self.posture.head).rotate(point - neck) + neck;
         let ahead = point.x - nose.x + self.poke.ahead;
-        let place = (self.spine.head).point(ahead, side, up + point.y + floor);
+        let place = (self.spine.head).point(ahead, side, up + point.y);
         place + self.raised + self.gone.extend(0.0)
     }
 
@@ -504,7 +480,6 @@ impl Model {
             let corner = Vec3::new(ahead, side, -7.2);
             marks.push(("cheese", self.on_cheese(corner, pose.bite)));
         }
-        marks.push(("stand", self.wheel.stand()));
         for (_, at) in &mut marks {
             *at -= self.nose;
         }
@@ -551,18 +526,13 @@ impl Model {
     }
 
     fn shadow(&self, canvas: &mut Canvas, sculpt: &Sculpt, pose: &Pose) {
-        // In the wheel there is no ground right below; the wheel has its own.
-        let alpha = 1.0 - pose.wheel;
-        if alpha < 0.004 {
-            return;
-        }
         // Jumping would move the nose off the cursor, so the ground drops.
         let ground = -9.0 * (pose.startle * PI).sin().max(0.0);
         // Ears are drawn closer to the viewer than they are, which would show.
         let casts = |id: u8| [FUR, SKIN, FOOD].contains(&id);
         for (grow, strength) in [(1.6, 0.11), (0.7, 0.15), (-0.2, 0.19)] {
             if let Some(shadow) = sculpt.shadow(casts, SLANT, ground, grow) {
-                canvas.fill(&shadow, fade(Color::BLACK, strength * alpha));
+                canvas.fill(&shadow, fade(Color::BLACK, strength));
             }
         }
     }
@@ -1134,9 +1104,8 @@ impl Model {
     /// A ring spreads from what has hit the ground or something on it.
     fn hit(&self, canvas: &mut Canvas, pose: &Pose) {
         let fallen = (pose.pratfall - LANDED) * pratfall::TIME;
-        // The bottom is wide and would hide a ring that starts below the middle of it. In
-        // the wheel, only the tail gets there.
-        let bottom = 9.0 * self.build.girth * (1.0 + self.build.fat) * (1.0 - pose.wheel);
+        // The bottom is wide and would hide a ring that starts below the middle of it.
+        let bottom = 9.0 * self.build.girth * (1.0 + self.build.fat);
         for (since, wide) in [
             ((pose.poke_before + pose.poke - POKED) * POKE, 0.0),
             ((pose.poke - POKED) * POKE, 0.0),

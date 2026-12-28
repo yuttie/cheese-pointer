@@ -15,7 +15,7 @@ corners and trails its tail.
 | drag | carries a piece of cheese until you let go |
 | click the right button | squeaks |
 | click the wheel | hops there, lands on its bottom with its tail between its legs, and hops back |
-| scroll | runs in a wheel, down the page or up |
+| scroll | runs on the spot, down the page or up |
 | do nothing | grooms itself, then curls up and sleeps |
 
 ## Requirements
@@ -73,9 +73,6 @@ size = 1.0         # 0.5 to 6
 head = 0.32        # its share of the length, 0.28 (grown up) to 0.45 (cartoon)
 plumpness = 0.5    # 0 (slim) to 1 (as round as a hamster)
 fur = "gray"       # gray, white, brown, black, cream or "#rrggbb"
-wheel = "orange"   # orange, blue, yellow, mint, pink, purple, red, teal, cream,
-                   # white or "#rrggbb"
-stand = "teal"     # the same colours; if left out, one that goes with the wheel
 sleep_after = 20   # seconds
 follow = false     # true: keep the normal cursor, the mouse runs after it
 cheese = false     # true: the cursor is a piece of cheese, the mouse runs after it

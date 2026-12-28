@@ -20,7 +20,6 @@ pub(crate) use build::Build;
 use gait::Gait;
 use glam::Vec2;
 use particles::Rng;
-use std::f32::consts::{FRAC_PI_2, TAU};
 use std::time::Duration;
 
 pub const TAIL_JOINTS: usize = 11;
@@ -53,9 +52,6 @@ const CHEESE_MIDDLE: Vec2 = Vec2::new(12.0, 17.0);
 const CHEESE_STOP: f32 = 19.0;
 const CHEESE_START: f32 = 34.0;
 
-/// Of the wheel's inside, at size 1.0.
-pub(crate) const WHEEL_RADIUS: f32 = 33.0;
-
 const DRAG_THRESHOLD: f32 = 6.0;
 /// How long it takes to get the cheese out, and to eat it up, in seconds.
 const BITE: f32 = 0.25;
@@ -67,17 +63,17 @@ pub(crate) const POKED: f32 = 0.33;
 /// When it may draw back for the next one.
 const POKE_AGAIN: f32 = 0.42;
 
-/// How long the wheel stays after the last scroll event. Hyprland reports
+/// How long it goes on running after the last scroll event. Hyprland reports
 /// scrolling at most every 0.3 s by default, so this has to bridge that.
-const WHEEL_STAY: f32 = 0.9;
-/// The angular speed of the wheel at full run, in radians per second.
-const WHEEL_SPEED: f32 = 9.5;
-/// A nose faster than this, in ground pixels per second, leaves the wheel.
-const WHEEL_ESCAPE: f32 = 320.0;
-/// In the wheel the mouse runs straight down or up the screen, in radians from the
-/// side. The little that is missing tells the mouse which way to turn round. The rim
-/// needs it too: its stroke has gaps when it is seen exactly edge-on.
-const WHEEL_YAW: f32 = FRAC_PI_2 - 0.01;
+const RUN_ON: f32 = 0.65;
+/// How fast it runs then, in lengths of its trunk per second. This is as fast as it
+/// trots. Any faster, its left and its right feet would go together, and it would look
+/// as if it was hopping.
+const RUN_SPEED: f32 = 9.3;
+/// How fast it turns its head there, as a rate per second.
+const RUN_TURN: f32 = 3.0;
+/// A nose faster than this, in ground pixels per second, has something else to do.
+const RUN_ESCAPE: f32 = 320.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -183,12 +179,12 @@ pub struct Pet {
     /// The side on which the tail sweeps over the ground, as a factor.
     tail_side: f32,
 
-    /// 0 is no wheel, 1 is a mouse inside a wheel; `wheel_left` counts down.
-    wheel: f32,
-    wheel_left: f32,
-    wheel_angle: f32,
-    wheel_speed: f32,
-    wheel_heading: Vec2,
+    /// While the user scrolls, it runs on the spot: the ground slides away below it, as
+    /// if it was the page. This is how fast it runs over that, which is negative if it
+    /// runs up the screen. `run_down` is where it wants to, as a factor.
+    run: f32,
+    run_down: f32,
+    run_left: f32,
 
     held_from: Option<Vec2>,
     carrying: bool,
@@ -241,11 +237,9 @@ impl Pet {
             squeak: 0.0,
             startle: 0.0,
             next_z: 0.0,
-            wheel: 0.0,
-            wheel_left: 0.0,
-            wheel_angle: 0.0,
-            wheel_speed: 0.0,
-            wheel_heading: Vec2::from_angle(WHEEL_YAW),
+            run: 0.0,
+            run_down: 1.0,
+            run_left: 0.0,
             held_from: None,
             carrying: false,
             bite: 0.0,
@@ -284,8 +278,8 @@ impl Pet {
         for event in events {
             self.react(*event);
         }
-        if self.speed > WHEEL_ESCAPE || self.carrying {
-            self.wheel_left = 0.0;
+        if self.speed > RUN_ESCAPE {
+            self.run_left = 0.0;
         }
         if let Some(from) = self.held_from
             && !self.carrying
@@ -298,8 +292,7 @@ impl Pet {
         let change = if self.carrying { dt } else { -dt } / BITE;
         self.bite = (self.bite + change).clamp(0.0, 1.0);
 
-        self.update_wheel(dt);
-        self.update_gait(moved, dt);
+        self.update_run(dt);
         self.update_curl(dt);
         self.update_groom(dt);
         if self.poke_again && self.poke_progress() >= POKE_AGAIN {
@@ -308,7 +301,8 @@ impl Pet {
             self.poke = POKE;
         }
         self.update_pratfall(dt);
-        self.follow_nose(old_nose, dt);
+        let travelled = self.follow_nose(old_nose, dt);
+        self.gait.update(travelled / self.settings.size, dt);
         self.update_particles(dt);
 
         for timer in [
@@ -317,7 +311,7 @@ impl Pet {
             &mut self.chomp,
             &mut self.squeak,
             &mut self.startle,
-            &mut self.wheel_left,
+            &mut self.run_left,
         ] {
             *timer = (*timer - dt).max(0.0);
         }
@@ -391,16 +385,9 @@ impl Pet {
             },
             Event::Release(_) => {},
             Event::Scroll(way) => {
-                // The stand keeps its side for as long as there is a wheel.
-                if self.wheel == 0.0 {
-                    // Turn to whichever side is closer.
-                    let side = if self.nose.x > self.neck.x { 1.0 } else { -1.0 };
-                    self.wheel_heading.x = side * WHEEL_YAW.cos();
-                }
-                // It runs to where the user is going. The floor of the wheel moves the
-                // other way then, along with the page, as if the wheel stood on it.
-                self.wheel_heading.y = way.signum() as f32 * WHEEL_YAW.sin();
-                self.wheel_left = WHEEL_STAY;
+                // It runs to where the user is going.
+                self.run_down = if way < 0 { -1.0 } else { 1.0 };
+                self.run_left = RUN_ON;
             },
         }
     }
@@ -415,27 +402,21 @@ impl Pet {
         }
     }
 
-    fn update_wheel(&mut self, dt: f32) {
-        let wanted = self.wheel_left > 0.0;
-        let rate = if wanted { 13.0 } else { 9.0 };
-        self.wheel += (f32::from(wanted) - self.wheel) * ease(rate, dt);
-        // Its lines overlap, so it can still be seen when it is almost gone.
-        if !wanted && self.wheel < 0.001 {
-            self.wheel = 0.0;
-        }
-        // Slow down before it goes, so that it is seen to have been turning. It cannot
-        // run while it sits, either.
-        let running = self.wheel_left > 0.25 && self.pratfall == 0.0;
-        let target = if running { WHEEL_SPEED } else { 0.0 };
-        self.wheel_speed += (target - self.wheel_speed) * ease(7.0, dt);
-        self.wheel_angle = (self.wheel_angle + self.wheel_speed * dt).rem_euclid(TAU);
+    /// Whether it wants to run on the spot, and can. It cannot while it sits.
+    fn runs(&self) -> bool {
+        self.run_left > 0.0 && self.pratfall == 0.0
     }
 
-    fn update_gait(&mut self, moved: f32, dt: f32) {
-        let s = self.settings.size;
-        let treading = self.wheel_speed * self.wheel;
-        let travelled = moved + treading * WHEEL_RADIUS * s * dt;
-        self.gait.update(travelled / s, dt);
+    fn update_run(&mut self, dt: f32) {
+        let target = if self.runs() {
+            self.run_down * RUN_SPEED
+        } else {
+            0.0
+        };
+        self.run += (target - self.run) * ease(12.0, dt);
+        if !self.runs() && self.run.abs() < 0.04 {
+            self.run = 0.0;
+        }
     }
 
     fn update_curl(&mut self, dt: f32) {
@@ -467,10 +448,6 @@ impl Pet {
             self.tail[TAIL_JOINTS - 1] - self.rump,
         );
         self.tail_side = if back.perp_dot(tail) < 0.0 { -1.0 } else { 1.0 };
-        if self.wheel_left > 0.0 {
-            // The wheel stays until it is back on its feet.
-            self.wheel_left = self.wheel_left.max(pratfall::TIME);
-        }
     }
 
     fn update_pratfall(&mut self, dt: f32) {
@@ -497,32 +474,34 @@ impl Pet {
         ((self.speed / self.settings.size - 60.0) / 190.0).clamp(0.0, 1.0)
     }
 
-    /// Lets the body and the tail follow the nose, which has moved from `old`.
-    fn follow_nose(&mut self, old: Vec2, dt: f32) {
+    /// Lets the body and the tail follow the nose, which has moved from `old`. Says how
+    /// far that was over the ground.
+    fn follow_nose(&mut self, old: Vec2, dt: f32) -> f32 {
+        let new = self.nose;
+        // What lies on the ground stays behind when it runs, but the nose does not move.
+        let left_behind = Vec2::Y * self.run * self.build.trunk * self.settings.size * dt;
+        let travelled = (new - old + left_behind).length();
         // In steps that are short compared to the head. Turning back, the nose would
         // jump over the neck otherwise, and the body to the other side.
         let step = 1.5 * self.settings.size;
-        let steps = (self.nose.distance(old) / step).ceil().clamp(1.0, 100.0);
-        let new = self.nose;
+        let steps = (travelled / step).ceil().clamp(1.0, 100.0);
         for i in 1..=steps as usize {
             self.nose = old.lerp(new, i as f32 / steps);
-            // The wheel is carried along with the mouse in it, without turning.
-            let carried = (new - old) / steps * self.wheel;
-            self.neck += carried;
-            self.rump += carried;
+            for place in [&mut self.neck, &mut self.rump]
+                .into_iter()
+                .chain(&mut self.tail)
+            {
+                *place -= left_behind / steps;
+            }
             self.update_spine(dt / steps);
             self.update_tail(dt / steps);
         }
         self.nose = new;
+        travelled
     }
 
     fn update_spine(&mut self, dt: f32) {
         let s = self.settings.size;
-        let into_wheel = if self.wheel_left > 0.0 {
-            ease(15.0, dt)
-        } else {
-            0.0
-        };
         let mut head = (self.nose - self.neck).normalize_or(Vec2::NEG_Y);
         // Pushed back in a perfectly straight line, it would never begin to turn round.
         let pushed = 1.0 - self.nose.distance(self.neck) / (self.build.head * s);
@@ -532,8 +511,11 @@ impl Pet {
             -1.0
         };
         head = Vec2::from_angle(0.05 * side * pushed.max(0.0)).rotate(head);
-        let turn = head.angle_to(self.wheel_heading) * into_wheel;
-        head = Vec2::from_angle(turn).rotate(head);
+        if self.runs() {
+            // It does not wait to be pushed back, either, but looks where it wants to run.
+            let turn = head.angle_to(Vec2::Y * self.run_down) * ease(RUN_TURN, dt);
+            head = Vec2::from_angle(turn).rotate(head);
+        }
         self.neck = self.nose - head * self.build.head * s;
         let body = (self.neck - self.rump).normalize_or(head);
 
@@ -542,8 +524,7 @@ impl Pet {
         if self.curl > 0.0 && self.mood() == Mood::Asleep {
             bend += (self.curl_side * CURLED_BEND - bend) * self.curl * ease(7.7, dt);
         }
-        let bend = bend.clamp(-limit, limit) * (1.0 - into_wheel);
-        let body = Vec2::from_angle(-bend).rotate(head);
+        let body = Vec2::from_angle(-bend.clamp(-limit, limit)).rotate(head);
         self.rump = self.neck - body * self.build.trunk * s;
     }
 
@@ -636,8 +617,8 @@ impl Pet {
                 + self.chomp
                 + self.squeak
                 + self.startle
-                + self.wheel
-                + self.wheel_left
+                + self.run.abs()
+                + self.run_left
                 > 0.0
             || (self.mood() != Mood::Asleep && self.curl > 0.0)
             || self.particles.iter().any(|p| p.kind != ParticleKind::Z);
@@ -665,11 +646,6 @@ impl Pet {
     /// The tip of the nose on the screen.
     pub fn tip(&self) -> Vec2 {
         self.tip
-    }
-
-    /// 0 while there is no wheel, 1 when the mouse is well inside it.
-    pub fn wheel(&self) -> f32 {
-        self.wheel
     }
 
     /// Where the tip of the cheese is, if that is what the mouse runs after.
@@ -715,9 +691,6 @@ impl Pet {
             eyes_shut: asleep || (self.clock % 3.7) < 0.12,
             ears_back: (self.speed / 1800.0).min(1.0),
             bite: smooth(self.bite),
-            wheel: self.wheel,
-            wheel_angle: self.wheel_angle,
-            wheel_side: self.wheel_heading.x.signum(),
         }
     }
 }
@@ -747,11 +720,6 @@ pub(crate) struct Pose {
     pub ears_back: f32,
     /// See [`Pet::bite`].
     pub bite: f32,
-    pub wheel: f32,
-    pub wheel_angle: f32,
-    /// 1 if the stand is behind the mouse when it looks to the right, -1 if that is so
-    /// when it looks to the left.
-    pub wheel_side: f32,
 }
 
 /// The fraction of the way to a target to cover in `dt` when approaching it at

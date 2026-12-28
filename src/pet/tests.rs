@@ -1,4 +1,5 @@
 use super::*;
+use std::f32::consts::TAU;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 
@@ -287,23 +288,26 @@ fn grooming_is_a_smooth_motion() {
 }
 
 #[test]
-fn scrolling_puts_it_into_a_wheel_for_a_while() {
+fn scrolling_makes_it_run_on_the_spot_for_a_while() {
     let mut pet = pet(Role::Pointer);
     let here = Vec2::new(500.0, 500.0);
     pet.update(FRAME, here, &[Event::Scroll(1)]);
     // Hyprland reports scrolling every 0.3 s at most.
-    for _ in 0..3 {
-        run(&mut pet, 0.3, here);
+    for i in 0..4 {
+        for _ in 0..18 {
+            pet.update(FRAME, here, &[]);
+            assert!(i == 0 || pet.run > RUN_SPEED * 0.9, "{}", pet.run);
+            assert_eq!(pet.tip(), here);
+            assert_eq!(pet.frame_budget(), None);
+            assert_intact(&pet);
+        }
         pet.update(FRAME, here, &[Event::Scroll(1)]);
     }
-    assert!(pet.wheel() > 0.95);
-    assert!(pet.wheel_speed > WHEEL_SPEED * 0.9);
-    assert_eq!(pet.tip(), here);
-    assert_eq!(pet.frame_budget(), None);
-    assert_intact(&pet);
+    assert!(pet.gait.going > 0.95);
 
-    run(&mut pet, 2.0, here);
-    assert_eq!(pet.wheel(), 0.0);
+    run(&mut pet, 1.5, here);
+    assert_eq!(pet.run, 0.0);
+    assert!(pet.gait.going < 0.02);
     assert!(pet.frame_budget().is_some());
 }
 
@@ -315,35 +319,34 @@ fn it_runs_to_where_the_user_scrolls() {
         for i in (0..60).rev() {
             pet.update(FRAME, here - start * i as f32 * 5.0, &[]);
         }
-        let mut side = None;
-        // Down, up, and down again, without leaving the wheel.
+        // Down, up, and down again, without a rest.
         for way in [1, -1, 1] {
-            for _ in 0..2 {
+            for time in [0.3, 0.2] {
                 pet.update(FRAME, here, &[Event::Scroll(way)]);
-                run(&mut pet, 0.3, here);
+                run(&mut pet, time, here);
             }
-            assert!(pet.wheel() > 0.9);
-            let heading = (pet.nose - pet.neck).normalize();
-            assert!(heading.y * way as f32 > 0.99, "{way}: {heading}");
-            // The stand stays on the side where it is.
-            let last = side.replace(heading.x.signum());
-            assert!(last.is_none_or(|last| last == heading.x.signum()));
+            for (from, to) in [(pet.neck, pet.nose), (pet.rump, pet.neck)] {
+                let heading = (to - from).normalize();
+                assert!(heading.y * way as f32 > 0.98, "{way}: {heading}");
+            }
             assert_intact(&pet);
         }
     }
 }
 
 #[test]
-fn it_leaves_the_wheel_when_the_pointer_moves_on() {
+fn it_stops_running_on_the_spot_when_the_pointer_moves_on() {
     let mut pet = pet(Role::Pointer);
     let here = Vec2::new(500.0, 500.0);
     pet.update(FRAME, here, &[Event::Scroll(1)]);
     run(&mut pet, 0.3, here);
-    assert!(pet.wheel() > 0.9);
-    for i in 0..25 {
+    assert!(pet.run > RUN_SPEED * 0.9);
+    for i in 0..20 {
         pet.update(FRAME, here + Vec2::X * 10.0 * i as f32, &[]);
     }
-    assert!(pet.wheel() < 0.1);
+    assert!(pet.run < RUN_SPEED * 0.1, "{}", pet.run);
+    let heading = (pet.nose - pet.neck).normalize();
+    assert!(heading.x > 0.98, "{heading}");
 }
 
 #[test]
@@ -368,6 +371,7 @@ fn the_tail_trails_calmly() {
         "it moves by {travelled} while the mouse rests"
     );
 }
+
 /// Clicks the wheel at the start of each of the `presses`, given in seconds, and says
 /// when the mouse lands and when it is back on its feet.
 fn falls(presses: &[f32], speed: f32) -> (Vec<f32>, f32) {
@@ -415,22 +419,4 @@ fn it_gets_up_faster_when_the_pointer_moves_on() {
     let (landings, up) = falls(&[0.0], 800.0);
     assert_eq!(landings.len(), 1);
     assert!(up < 0.75, "{up}");
-}
-
-#[test]
-fn the_wheel_waits_until_it_is_back_on_its_feet() {
-    let mut pet = pet(Role::Pointer);
-    let here = Vec2::new(500.0, 500.0);
-    pet.update(FRAME, here, &[Event::Scroll(1)]);
-    run(&mut pet, 0.6, here);
-    pet.update(FRAME, here, &[Event::Press(Button::Middle)]);
-    run(&mut pet, 0.6, here);
-    // It cannot run while it sits.
-    assert!(pet.wheel_speed < 0.2, "{}", pet.wheel_speed);
-    while pet.pratfall > 0.0 {
-        assert!(pet.wheel() > 0.9, "{}", pet.wheel());
-        pet.update(FRAME, here, &[]);
-    }
-    run(&mut pet, 1.5, here);
-    assert_eq!(pet.wheel(), 0.0);
 }

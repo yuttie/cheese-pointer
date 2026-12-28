@@ -105,22 +105,6 @@ pub fn lying(tail: &Tail, back: Vec2, hung: impl Fn(usize) -> f32) -> Links {
     })
 }
 
-/// The links of a tail that is straight behind the mouse, but may point anywhere up
-/// or down.
-pub fn upright(tail: &Tail, back: Vec2) -> Links {
-    let mut down = 0.0_f32;
-    std::array::from_fn(|i| {
-        let link = tail[i + 1] - tail[i];
-        let angle = (-link.z).atan2(link.xy().dot(back));
-        down += (angle - down + PI).rem_euclid(TAU) - PI;
-        Link {
-            length: link.length(),
-            aside: 0.0,
-            down,
-        }
-    })
-}
-
 /// A tail that swings below the body to a place ahead of it.
 #[derive(Clone, Copy)]
 pub struct Swing<'a> {
@@ -133,8 +117,8 @@ pub struct Swing<'a> {
     pub winding: f32,
     /// How far a link has swung, from 0 to 1, given how far along the tail it is.
     pub swung: &'a dyn Fn(f32) -> f32,
-    /// How high the ground is there.
-    pub ground: &'a dyn Fn(Vec2) -> f32,
+    /// How high it is when it lies on the ground.
+    pub ground: f32,
 }
 
 impl Swing<'_> {
@@ -160,7 +144,7 @@ impl Swing<'_> {
             let mix = |from: f32, to: f32| from + (to - from) * swung;
             let from = tail[i];
             // Ahead of the mouse, it sinks to the ground.
-            let height = from.z - (self.ground)(from.xy());
+            let height = from.z - self.ground;
             let sinking = (0.5 * height / link.length).clamp(-0.8, 0.8).asin();
             let down = mix(link.down, PI - sinking);
             let bow = ((along - PAST_FEET) / (1.0 - PAST_FEET)).max(0.0);
@@ -172,7 +156,7 @@ impl Swing<'_> {
             // Where the ground is in the way, it goes past the mouse on it instead. The
             // ground gives way a little, or the tail would turn aside with a jerk.
             const SOFT: f32 = 0.8;
-            let room = (from.z - (self.ground)(from.xy() + flat)).max(0.0);
+            let room = (from.z - self.ground).max(0.0);
             let deep = (fall - room).max(0.0);
             if deep > 0.0 {
                 let held = fall - deep * deep / (deep + SOFT);

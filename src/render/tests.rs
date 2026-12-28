@@ -1,5 +1,4 @@
 use super::mouse::Model;
-use super::wheel::HALF_WIDTH;
 use super::*;
 use crate::camera::project;
 use crate::pet::{Button, Event, Settings, pratfall};
@@ -35,25 +34,6 @@ fn coats_are_parsed_by_name_and_by_hex() {
     assert_eq!("#ff8000".parse(), Ok(Coat::from_fur(255, 128, 0)));
     for bad in ["", "plaid", "#fff", "#gggggg", "ff8000", "#+12345"] {
         assert!(bad.parse::<Coat>().is_err(), "{bad} was accepted");
-    }
-}
-
-#[test]
-fn every_wheel_has_a_stand_that_stands_out() {
-    let names = [
-        "orange", "blue", "yellow", "mint", "pink", "purple", "red", "teal", "cream", "white",
-    ];
-    for name in names {
-        let colors = WheelColors::new(Some(name), None).unwrap();
-        assert_ne!(colors, WheelColors::new(Some(name), Some(name)).unwrap());
-        assert!(WheelColors::new(None, Some(name)).is_ok());
-    }
-    let orange = WheelColors::new(Some("orange"), Some("teal")).unwrap();
-    assert_eq!(WheelColors::default(), orange);
-    assert!(WheelColors::new(Some("#5dade2"), None).is_ok());
-    for bad in ["", "beige", "#fff", "5dade2", "#gggggg"] {
-        assert!(WheelColors::new(Some(bad), None).is_err(), "{bad}");
-        assert!(WheelColors::new(None, Some(bad)).is_err(), "{bad}");
     }
 }
 
@@ -116,14 +96,8 @@ fn live_through_everything(way: Vec2, settings: Settings) {
     check("carrying", 20, 3.0, &[]);
     check("dropping", 20, 0.0, &[Event::Release(Button::Left)]);
     check("falling", 75, 0.0, &[Event::Press(Button::Middle)]);
-    check("the wheel", 45, 0.0, &[Event::Scroll(1)]);
-    check("the wheel turning round", 60, 0.0, &[Event::Scroll(-1)]);
-    check(
-        "falling in the wheel",
-        75,
-        0.0,
-        &[Event::Press(Button::Middle)],
-    );
+    check("running on the spot", 45, 0.0, &[Event::Scroll(1)]);
+    check("turning round on the spot", 60, 0.0, &[Event::Scroll(-1)]);
     check("sleeping", 400, 0.0, &[]);
     check("waking", 30, 1.0, &[]);
 }
@@ -472,13 +446,10 @@ fn it_casts_a_shadow_to_the_lower_right() {
 
 /// Clicks the wheel when the mouse has come to rest, heading that way, and calls
 /// `check` for every frame until it is at rest again.
-fn fall(settings: Settings, way: Vec2, scroll: i32, mut check: impl FnMut(&Pet, f32)) {
+fn fall(settings: Settings, way: Vec2, mut check: impl FnMut(&Pet, f32)) {
     let mut pet = Pet::new(settings, Vec2::ZERO);
     for i in 0..90 {
-        let turn = [Event::Scroll(scroll)];
-        let turns = scroll != 0 && i % 20 == 0;
-        let events = if turns { &turn[..] } else { &[] };
-        pet.update(FRAME, way * (i as f32).min(50.0) * 5.0, events);
+        pet.update(FRAME, way * (i as f32).min(50.0) * 5.0, &[]);
     }
     for frame in 0..(pratfall::TIME * 60.0) as usize {
         let press = [Event::Press(Button::Middle)];
@@ -515,7 +486,7 @@ fn legs(pet: &Pet) -> [[[Vec3; 4]; 2]; 2] {
 fn its_bones_keep_their_lengths_when_it_falls() {
     for (settings, way) in everywhere() {
         let mut usual = None;
-        fall(settings, way, 0, |pet, t| {
+        fall(settings, way, |pet, t| {
             let model = Model::new(pet, &pet.pose());
             let mut bones: Vec<[Vec3; 2]> = (legs(pet).iter().flatten())
                 .flat_map(|leg| leg.windows(2).map(|bone| [bone[0], bone[1]]))
@@ -538,7 +509,7 @@ fn its_bones_keep_their_lengths_when_it_falls() {
 fn its_feet_stand_still_while_they_are_on_the_ground() {
     for (settings, way) in everywhere() {
         let mut places = vec![];
-        fall(settings, way, 0, |pet, t| {
+        fall(settings, way, |pet, t| {
             // The toes stay when it is on tiptoe.
             places.push((t, legs(pet).map(|legs| legs.map(|leg| leg[3]))));
         });
@@ -565,7 +536,7 @@ fn it_leaps_and_sits_down_on_the_ground() {
     for (settings, way) in everywhere() {
         let bottom = |pet: &Pet| Model::new(pet, &pet.pose()).bottom();
         let mut highest = 0.0_f32;
-        fall(settings, way, 0, |pet, t| {
+        fall(settings, way, |pet, t| {
             let bottom = bottom(pet);
             highest = highest.max(bottom);
             assert!(
@@ -586,7 +557,7 @@ fn it_leaps_and_sits_down_on_the_ground() {
 #[test]
 fn it_sits_down_on_the_hot_spot_with_its_tail_between_its_legs() {
     for (settings, way) in everywhere() {
-        fall(settings, way, 0, |pet, t| {
+        fall(settings, way, |pet, t| {
             if !(0.37..0.62).contains(&t) {
                 return;
             }
@@ -619,7 +590,7 @@ fn it_sits_down_on_the_hot_spot_with_its_tail_between_its_legs() {
 #[test]
 fn its_tail_does_not_go_through_its_feet() {
     for (settings, way) in everywhere() {
-        fall(settings, way, 0, |pet, t| {
+        fall(settings, way, |pet, t| {
             let model = Model::new(pet, &pet.pose());
             let feet = legs(pet).into_iter().flatten().map(|leg| [leg[2], leg[3]]);
             for (i, foot) in feet.enumerate() {
@@ -638,7 +609,7 @@ fn its_tail_does_not_go_through_its_feet() {
 fn it_is_back_in_its_place_after_the_fall() {
     for (settings, way) in everywhere() {
         let mut marks = vec![];
-        fall(settings, way, 0, |pet, _| marks.push(landmarks(pet)));
+        fall(settings, way, |pet, _| marks.push(landmarks(pet)));
         let (now, before) = (&marks[marks.len() - 1], &marks[0]);
         for ((part, now), (_, before)) in now.iter().zip(before) {
             let off = now.distance(*before);
@@ -649,66 +620,34 @@ fn it_is_back_in_its_place_after_the_fall() {
 }
 
 #[test]
-fn the_floor_of_the_wheel_moves_with_the_page() {
-    for way in [1, -1] {
-        let mut pet = Pet::new(Settings::default(), Vec2::ZERO);
-        let mut wheel = |frames: usize| {
-            for i in 0..frames {
-                let scroll = [Event::Scroll(way)];
-                let events = if i % 15 == 0 { &scroll[..] } else { &[] };
-                pet.update(FRAME, Vec2::ZERO, events);
+fn the_ground_below_it_moves_with_the_page() {
+    for settings in builds() {
+        for way in [1, -1] {
+            let mut pet = Pet::new(settings, Vec2::ZERO);
+            let mut feet = |frames: usize| {
+                for i in 0..frames {
+                    let scroll = [Event::Scroll(way)];
+                    let events = if i % 15 == 0 { &scroll[..] } else { &[] };
+                    pet.update(FRAME, Vec2::ZERO, events);
+                }
+                legs(&pet).map(|legs| legs.map(|leg| leg[3]))
+            };
+            let mut before = feet(90);
+            let (mut stood, mut moved) = (0, 0.0);
+            for _ in 0..60 {
+                let after = feet(1);
+                let feet = before.iter().flatten().zip(after.iter().flatten());
+                // Those that stay on the ground have to go where the page goes.
+                for (before, after) in feet.filter(|(a, b)| a.z.max(b.z) < 1.3) {
+                    stood += 1;
+                    moved += project(*after).y - project(*before).y;
+                }
+                before = after;
             }
-            Model::new(&pet, &pet.pose()).wheel
-        };
-        let (before, after) = (wheel(60), wheel(1));
-        let hub = (before.on_rim(0.0, 0.0) + before.on_rim(PI, 0.0)) / 2.0;
-        // Only the lower half, which the mouse runs on.
-        let moved: Vec<f32> = (0..100)
-            .map(|i| i as f32 / 100.0 * TAU)
-            .filter(|angle| before.on_rim(*angle, 0.0).z < hub.z)
-            .map(|angle| [&before, &after].map(|wheel| project(wheel.on_rim(angle, 0.0)).y))
-            .map(|[before, after]| after - before)
-            .collect();
-        let mean = moved.iter().sum::<f32>() / moved.len() as f32;
-        // Scrolling down moves the page up, which is negative.
-        assert!(mean * (way as f32) < -1.0, "{way}: {mean}");
-    }
-}
-
-#[test]
-fn the_rim_of_the_wheel_has_no_gaps() {
-    const SCALE: f32 = 2.0;
-    // Far from the corner of the screen, where numbers are less exact.
-    let here = Vec2::new(3800.0, 2100.0);
-    // How far the pointer moves in a frame, where it scrolls, and since when to look.
-    for (step, way, from) in [
-        (Vec2::ZERO, 1, 69),
-        (Vec2::ZERO, -1, 69),
-        (Vec2::new(-2.0, 2.6), 1, 20),
-    ] {
-        let mut pet = Pet::new(Settings::default(), here - Vec2::X * 60.0);
-        for i in 0..60 {
-            pet.update(FRAME, here - Vec2::X * (60 - i) as f32, &[]);
-        }
-        for i in 0..70 {
-            let scroll = [Event::Scroll(way)];
-            let events = if i % 15 == 0 { &scroll[..] } else { &[] };
-            pet.update(FRAME, here + step * i as f32, events);
-            if i < from {
-                continue;
-            }
-            let model = Model::new(&pet, &pet.pose());
-            let pixmap = picture(&pet, SCALE);
-            let middle = Vec2::splat(pet.reach().ceil());
-            for (side, k) in [-HALF_WIDTH, HALF_WIDTH]
-                .iter()
-                .flat_map(|side| (0..200).map(move |k| (*side, k)))
-            {
-                let point = model.wheel.on_rim(k as f32 / 200.0 * TAU, side);
-                let at = (project(point) - project(model.nose) + middle) * SCALE;
-                let alpha = alpha(&pixmap, at.x as u32, at.y as u32);
-                assert!(alpha > 200, "{way}, {side}, frame {i}: {alpha} at {at}");
-            }
+            let mean = moved / stood as f32 / FRAME.as_secs_f32();
+            let mean = mean * way as f32 / pet.build().trunk;
+            // Scrolling down moves the page up, which is negative.
+            assert!((-7.5..-6.0).contains(&mean), "{way}: {mean}, {settings:?}");
         }
     }
 }
