@@ -162,8 +162,19 @@ pub(crate) fn step(
         let place = |seen: Vec2| at + forward * seen.x + forward.perp() * seen.y;
         foot.at -= travelled;
         let hind = i < 2;
+        // The body passes over the middle of where the foot stands.
+        let reach = speed * GROUNDED / STRIDES_PER_SECOND;
+        let ahead = if hind {
+            Vec2::X
+        } else {
+            Vec2::new(forward.dot(way), forward.perp().dot(way))
+        };
         match phase(done, i) {
             Phase::Stands(t) => {
+                if foot.swings {
+                    // It has landed since the last frame, and stood still from then on.
+                    foot.at = place(below + ahead * reach * (0.5 - t));
+                }
                 foot.swings = false;
                 foot.up = 0.0;
                 foot.pitch = standing(t, hind);
@@ -176,13 +187,6 @@ pub(crate) fn step(
                     foot.swings = true;
                     foot.from = seen(foot.at);
                 }
-                // The body passes over the middle of where the foot stands.
-                let reach = speed * GROUNDED / STRIDES_PER_SECOND;
-                let ahead = if hind {
-                    Vec2::X
-                } else {
-                    Vec2::new(forward.dot(way), forward.perp().dot(way))
-                };
                 let to = below + ahead * reach / 2.0;
                 // At both ends it moves along with the ground.
                 let along = -ahead * reach * (1.0 - GROUNDED) / GROUNDED;

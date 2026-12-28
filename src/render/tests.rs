@@ -729,3 +729,32 @@ fn its_hind_legs_stay_below_it_when_the_pointer_moves_while_it_turns_round() {
         }
     }
 }
+
+#[test]
+fn its_feet_do_not_slip_while_it_runs_whatever_the_frame_rate() {
+    for settings in builds() {
+        for rate in [30.0, 60.0, 144.0] {
+            let frame = Duration::from_secs_f32(1.0 / rate);
+            let page = gallop::SPEED / rate;
+            let mut pet = Pet::new(settings, Vec2::ZERO);
+            // Where each foot landed, or nothing while it is in the air.
+            let mut landed: [Option<Vec3>; 4] = [None; 4];
+            for i in 0..(3.0 * rate) as usize {
+                pet.update(frame, Vec2::ZERO, &[Event::Scroll(1)]);
+                let [hind, fore] = legs(&pet).map(|[right, left]| [left[3], right[3]]);
+                let up = pet.pose().feet.map(|foot| foot.up);
+                for (k, foot) in [hind, fore].as_flattened().iter().enumerate() {
+                    if up[k] > 0.0 || (i as f32) < rate {
+                        landed[k] = None;
+                        continue;
+                    }
+                    let gone = Vec3::Y * page * pet.build().trunk;
+                    let place = landed[k].map_or(*foot, |place| place - gone);
+                    landed[k] = Some(place);
+                    let slid = foot.distance(place);
+                    assert!(slid < 3.0, "{k}: {slid}, {i}, {rate} Hz, {settings:?}");
+                }
+            }
+        }
+    }
+}
