@@ -1,5 +1,5 @@
-//! Hears of all that the user does: of the buttons and the wheel, whatever window they
-//! are used in, and of the icon next to the clock.
+//! Hears of all that happens around the mouse: of the buttons and the wheel, whatever
+//! window they are used in, of other windows that open, and of the icon next to the clock.
 //!
 //! It has a thread of its own, so that the mouse does not freeze while the menu of the
 //! icon is open.
@@ -8,45 +8,40 @@
 //! has to wait for a hook, on the whole system, whereas raw input only gets a copy.
 
 use super::tray::{self, Choice, Tray};
-use super::{check, create_window, wide};
-use anyhow::{Context, Result};
+use super::{Notice, check, create_window, wide};
+use anyhow::{Context, Result, ensure};
 use cheese_pointer::pet::{Button, Event};
 use cheese_pointer::render::Look;
 use std::cell::{Cell, OnceCell};
 use std::ptr::null_mut;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Sender, channel};
+use std::thread::JoinHandle;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows_sys::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
     RIDEV_INPUTSINK, RIM_TYPEMOUSE, RegisterRawInputDevices,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DispatchMessageW, GetMessageW, GetSystemMetrics, MSG,
+    DefWindowProcW, DispatchMessageW, EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW, GA_PARENT,
+    GetAncestor, GetDesktopWindow, GetMessageW, GetSystemMetrics, MSG, OBJID_WINDOW,
     RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP, RI_MOUSE_MIDDLE_BUTTON_DOWN,
     RI_MOUSE_MIDDLE_BUTTON_UP, RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP,
-    RI_MOUSE_WHEEL, RegisterWindowMessageW, SM_SWAPBUTTON, WM_CLOSE, WM_INPUT, WM_LBUTTONUP,
-    WM_RBUTTONUP,
+    RI_MOUSE_WHEEL, RegisterWindowMessageW, SM_SWAPBUTTON, WINEVENT_OUTOFCONTEXT, WM_CLOSE,
+    WM_INPUT, WM_LBUTTONUP, WM_RBUTTONUP,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Notice {
-    Input(Event),
-    Pause(bool),
-    Quit,
-}
-
 pub struct Listener {
-    pub notices: Receiver<Notice>,
+    thread: JoinHandle<()>,
     window: HWND,
 }
 
 impl Listener {
-    pub fn start(look: Look) -> Result<Self> {
-        let (sender, notices) = channel();
+    pub fn start(notices: Sender<Notice>, look: Look) -> Result<Self> {
         let (report, ready) = channel();
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             // A handle may go to another thread, but its type does not tell.
-            let result = open(sender, &look).map(|window| window as usize);
+            let result = open(notices, &look).map(|window| window as usize);
             let failed = result.is_err();
             if report.send(result).is_err() || failed {
                 return;
@@ -58,9 +53,18 @@ impl Listener {
         });
         let window = ready.recv().context("cannot listen to the buttons")??;
         Ok(Self {
-            notices,
+            thread,
             window: window as HWND,
         })
+    }
+
+    /// Fails if there will be no notices any more.
+    pub fn check(&self) -> Result<()> {
+        ensure!(
+            !self.thread.is_finished(),
+            "Nobody listens to the buttons any more."
+        );
+        Ok(())
     }
 }
 
@@ -108,7 +112,54 @@ fn open(notices: Sender<Notice>, look: &Look) -> Result<HWND> {
         tray::remove(window);
         return Err(e);
     }
+
+    // They come through the messages of this thread. Should Windows refuse, the mouse
+    // only takes until its next picture to get back in front of a new window.
+    let (first, last) = (EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER);
+    unsafe {
+        SetWinEventHook(
+            first,
+            last,
+            null_mut(),
+            Some(windows_changed),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        )
+    };
     Ok(window)
+}
+
+/// Whether something about a window may have put another in front of all others.
+/// Windows also tells about everything inside of windows.
+fn is_new_order(event: u32, window: HWND, object: i32) -> bool {
+    let desktop = unsafe { GetDesktopWindow() };
+    match event {
+        EVENT_OBJECT_SHOW => {
+            object == OBJID_WINDOW && unsafe { GetAncestor(window, GA_PARENT) } == desktop
+        },
+        // This is told about what the reordered windows are in.
+        EVENT_OBJECT_REORDER => window == desktop,
+        _ => false,
+    }
+}
+
+unsafe extern "system" fn windows_changed(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    window: HWND,
+    object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if is_new_order(event, window, object) {
+        STATE.with(|state| {
+            if let Some(state) = state.get() {
+                state.tell(Notice::Reordered);
+            }
+        });
+    }
 }
 
 impl State {

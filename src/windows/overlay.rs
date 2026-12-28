@@ -126,14 +126,25 @@ impl Overlay {
             })?;
         }
 
-        // A menu that has just been opened may be in front of it.
+        self.come_to_front();
+        Ok(())
+    }
+
+    /// To be called whenever another window, such as a menu, may have got in front of
+    /// the pet.
+    pub fn stay_in_front(&mut self) {
+        if self.raised.is_some() {
+            self.come_to_front();
+        }
+    }
+
+    fn come_to_front(&mut self) {
         let above = self.above();
         let raised =
             (self.raised).is_some_and(|(before, at)| before == above && at.elapsed() < RAISE);
         if !raised {
             self.raised = Some((self.raise(), Instant::now()));
         }
-        Ok(())
     }
 
     /// Brings the pet to the front, and returns the window that is above it even so.

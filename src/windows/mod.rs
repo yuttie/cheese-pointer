@@ -10,6 +10,7 @@
 mod concealer;
 mod listener;
 mod overlay;
+mod pacer;
 mod tray;
 
 use crate::config::{Args, Config};
@@ -19,14 +20,14 @@ use cheese_pointer::render::Look;
 use clap::Parser;
 use concealer::Concealer;
 use glam::Vec2;
-use listener::{Listener, Notice};
+use listener::Listener;
 use overlay::Overlay;
+use pacer::Pacer;
 use std::process::ExitCode;
 use std::ptr::{null, null_mut};
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, POINT};
-use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, FreeConsole};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
@@ -43,9 +44,20 @@ const NAME: &str = "cheese-pointer";
 /// How often to look for the cursor while nothing moves.
 const POLL: Duration = Duration::from_millis(16);
 
-/// Waiting for the display takes no time if there is none, such as in a remote
-/// session that nobody looks at. This keeps the mouse from running flat out then.
-const SHORTEST_FRAME: Duration = Duration::from_millis(4);
+/// How long to wait for the display while something moves. It may be switched off.
+const LONGEST_FRAME: Duration = Duration::from_millis(100);
+
+/// What other threads have to tell the one that has the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Notice {
+    Input(Event),
+    /// Another window may be in front now.
+    Reordered,
+    /// The display is ready for the next picture.
+    Frame,
+    Pause(bool),
+    Quit,
+}
 
 pub fn main() -> ExitCode {
     // Before there is any window. It fails if the user has overridden it in the
@@ -147,6 +159,7 @@ fn run(config: Config) -> Result<()> {
     let role = config.settings.role;
     let cursor = cursor().unwrap_or_default();
     let scale = overlay::scale_at(cursor);
+    let (sender, notices) = channel();
     let mut app = App {
         overlay: Overlay::new(role == Role::CheeseHunter)?,
         pet: Pet::new(config.settings, cursor / scale),
@@ -156,7 +169,9 @@ fn run(config: Config) -> Result<()> {
         updated: Instant::now(),
         drawn: None,
         shown: false,
-        listener: Listener::start(config.look)?,
+        notices,
+        pacer: Pacer::start(sender.clone()),
+        listener: Listener::start(sender, config.look)?,
         // Last, so that nothing keeps the user waiting without a cursor.
         concealer: (role != Role::Companion).then(Concealer::new).transpose()?,
         inputs: Vec::new(),
@@ -166,7 +181,7 @@ fn run(config: Config) -> Result<()> {
     while !app.ended {
         overlay::answer_messages();
         app.tick()?;
-        app.wait()?;
+        app.wait();
     }
     Ok(())
 }
@@ -207,6 +222,8 @@ struct App {
     drawn: Option<Instant>,
     /// Whether the last picture has made it to the screen.
     shown: bool,
+    notices: Receiver<Notice>,
+    pacer: Pacer,
     listener: Listener,
     /// `None` if the cursor is to stay.
     concealer: Option<Concealer>,
@@ -222,7 +239,8 @@ impl App {
         let now = Instant::now();
         let elapsed = now - self.updated;
         self.updated = now;
-        while let Ok(notice) = self.listener.notices.try_recv() {
+        self.listener.check()?;
+        while let Ok(notice) = self.notices.try_recv() {
             self.notice(notice);
         }
         if self.paused {
@@ -276,6 +294,8 @@ impl App {
         match notice {
             Notice::Input(event) if !self.paused => self.inputs.push(event),
             Notice::Input(_) => {},
+            Notice::Reordered => self.overlay.stay_in_front(),
+            Notice::Frame => self.pacer.answered(),
             Notice::Pause(paused) => {
                 self.paused = paused;
                 self.inputs.clear();
@@ -289,17 +309,17 @@ impl App {
     }
 
     /// Returns when it is time for the next tick.
-    fn wait(&mut self) -> Result<()> {
-        if !self.paused && self.pet.frame_budget().is_none() {
-            unsafe { DwmFlush() };
-            std::thread::sleep(SHORTEST_FRAME.saturating_sub(self.updated.elapsed()));
-            return Ok(());
+    fn wait(&mut self) {
+        let moving = !self.paused && self.pet.frame_budget().is_none();
+        if moving {
+            self.pacer.ask(self.updated);
         }
-        match self.listener.notices.recv_timeout(POLL) {
-            Ok(notice) => self.notice(notice),
-            Err(RecvTimeoutError::Timeout) => {},
-            Err(RecvTimeoutError::Disconnected) => bail!("Nobody listens to the buttons any more."),
+        let limit = if moving { LONGEST_FRAME } else { POLL };
+        while let Ok(notice) = self.notices.recv_timeout(limit) {
+            self.notice(notice);
+            if !moving || notice == Notice::Frame || self.paused || self.ended {
+                return;
+            }
         }
-        Ok(())
     }
 }
