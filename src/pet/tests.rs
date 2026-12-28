@@ -350,10 +350,10 @@ fn turn_round(settings: Settings, mut check: impl FnMut(&Pet, f32, &[Vec2])) {
     let mut pet = Pet::new(settings, here);
     for i in 0..480 {
         let scroll = [Event::Scroll(if i < 240 { 1 } else { -1 })];
-        let (feet, aside) = (pet.feet, pet.run_aside);
+        let (feet, aside) = (pet.feet, pet.aside.x);
         pet.update(dt, here, if i % 60 == 0 { &scroll } else { &[] });
         if i >= 240 {
-            let aside = Vec2::X * (pet.run_aside - aside);
+            let aside = Vec2::X * (pet.aside.x - aside);
             let went: Vec<_> = (feet.iter().zip(&pet.feet))
                 .filter(|(a, b)| a.up == 0.0 && b.up == 0.0)
                 .map(|(a, b)| b.at - a.at + aside)
@@ -409,8 +409,8 @@ fn its_head_turns_round_first_and_its_rump_last() {
                 *round = time;
             }
         }
-        farthest = farthest.max(pet.run_aside.abs());
-        if pet.run_aside.abs() > 4.0 {
+        farthest = farthest.max(pet.aside.x.abs());
+        if pet.aside.x.abs() > 4.0 {
             back = time;
         }
     });
@@ -436,8 +436,8 @@ fn its_nose_does_not_stay_behind_when_the_pointer_moves_while_it_runs() {
             &[]
         };
         pet.update(FRAME, at, events);
-        assert!((pet.run_aside - before).abs() < 4.0, "it jumps");
-        before = pet.run_aside;
+        assert!((pet.aside.x - before).abs() < 4.0, "it jumps");
+        before = pet.aside.x;
         assert!(i < 20 || before.abs() < 6.0, "{i}: {before}");
     }
     assert_eq!(before, 0.0);
@@ -592,7 +592,7 @@ fn its_nose_stays_near_the_cursor_however_often_the_user_scrolls_back() {
         for i in 0..300 {
             let scroll = [Event::Scroll(if i % 2 == 0 { 1 } else { -1 })];
             pet.update(FRAME, way * 59.0, &scroll);
-            let aside = pet.pose().aside;
+            let aside = pet.pose().aside.x;
             assert!(aside.abs() < 50.1, "{aside}, {i}, {heading}");
         }
     }
@@ -632,5 +632,102 @@ fn no_foot_stays_behind_when_the_pointer_leaps() {
                 assert!(foot.at.length() < 60.0, "{}, {later}", foot.at);
             }
         }
+    }
+}
+
+/// Where a part of it looks to be. Its nose need not be at the cursor.
+fn seen(pet: &Pet, place: Vec2) -> Vec2 {
+    place + pet.aside
+}
+
+#[test]
+fn it_goes_to_sleep_by_laying_its_head_to_its_flank() {
+    for (heading, head) in (0..16).flat_map(|i| [0.28, 0.32, 0.45].map(|head| (i, head))) {
+        let settings = Settings {
+            head,
+            sleep_after: Duration::from_secs(1),
+            role: [Role::Pointer, Role::Companion][heading % 2],
+            ..Settings::default()
+        };
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        let way = Vec2::from_angle(heading as f32 * TAU / 16.0);
+        let mut cursor = Vec2::ZERO;
+        while pet.mood() != Mood::Asleep {
+            // The last bit is to the side, which leaves the neck bent.
+            let step = if pet.clock > 0.9 { way.perp() } else { way };
+            cursor += step * if pet.clock > 1.0 { 0.0 } else { 4.0 };
+            pet.update(FRAME, cursor, &[]);
+        }
+        let place = |pet: &Pet| {
+            let hips = (pet.back[LINKS - 2] - pet.rump).normalize();
+            (seen(pet, pet.rump), hips, seen(pet, pet.nose))
+        };
+        let (rump, hips, nose) = place(&pet);
+        let check = |pet: &Pet, what: &str| {
+            let (now, facing, _) = place(pet);
+            let far = rump.distance(now);
+            assert!(far < 0.1, "{what}: the rump moves by {far}");
+            let turn = hips.angle_to(facing);
+            assert!(turn.abs() < 0.01, "{what}: the hips turn by {turn}");
+            assert_intact(pet);
+        };
+        for _ in 0..240 {
+            pet.update(FRAME, cursor, &[]);
+            check(&pet, "lying down");
+        }
+        let far = nose.distance(seen(&pet, pet.nose));
+        assert!(far > 0.5 * pet.build.trunk, "the head only moves by {far}");
+        // The nose and the tip of the tail are on the same side of the body.
+        let face = hips.perp_dot(pet.nose - pet.rump);
+        let tail = hips.perp_dot(pet.tail[TAIL_JOINTS - 1] - pet.rump);
+        assert!(face * tail > 0.0, "{face}, {tail}, {heading}, {head}");
+
+        // Waking up, it only moves its head back.
+        pet.update(FRAME, cursor, &[Event::Press(Button::Right)]);
+        for _ in 0..42 {
+            check(&pet, "getting up");
+            pet.update(FRAME, cursor, &[]);
+        }
+        let far = nose.distance(seen(&pet, pet.nose));
+        assert!(far < 0.2, "the nose is {far} away from where it was");
+        assert!(
+            pet.aside.length() < 0.2,
+            "and {} from the cursor",
+            pet.aside
+        );
+    }
+}
+
+#[test]
+fn its_nose_is_back_at_the_cursor_as_soon_as_that_moves() {
+    for heading in 0..8 {
+        let mut pet = pet(Role::Pointer);
+        let mut cursor = Vec2::new(500.0, 500.0);
+        run(&mut pet, 26.0, cursor);
+        assert!(pet.aside.length() > 0.5 * pet.build.trunk);
+        for _ in 0..12 {
+            cursor += Vec2::from_angle(heading as f32 * TAU / 8.0) * 5.0;
+            pet.update(FRAME, cursor, &[]);
+            assert_intact(&pet);
+        }
+        let far = pet.aside.length();
+        assert!(far < 1.0, "it is still {far} away, {heading}");
+    }
+}
+
+#[test]
+fn it_finishes_grooming_before_it_looks_for_a_place_to_sleep() {
+    for tenths in 50..80 {
+        let settings = Settings {
+            sleep_after: Duration::from_millis(tenths * 100),
+            ..Settings::default()
+        };
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        while pet.nap.is_none() {
+            pet.update(FRAME, Vec2::ZERO, &[]);
+        }
+        assert_eq!(pet.groom, 0.0);
+        let late = pet.still_for - settings.sleep_after.as_secs_f32();
+        assert!(late < 1.0, "it falls asleep {late} s late");
     }
 }

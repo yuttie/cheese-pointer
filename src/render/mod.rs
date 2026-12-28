@@ -171,8 +171,10 @@ struct Edges {
 
 fn particles(canvas: &mut Canvas, pet: &Pet, edges: &Edges) {
     let size = pet.settings().size;
+    // Unlike the body, they do not go where the nose does.
+    let aside = pet.pose().aside.extend(0.0);
     for particle in pet.particles() {
-        let at = project((particle.at - pet.nose.extend(0.0)) / size);
+        let at = project((particle.at - pet.nose.extend(0.0)) / size - aside);
         let r = particle.radius / size;
         // A fast mouse leaves its crumbs behind, and the buffer moves with the
         // mouse; fade out before the edge would cut the particle off.
