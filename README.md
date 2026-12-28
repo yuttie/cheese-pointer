@@ -16,7 +16,7 @@ corners and trails its tail.
 | click the right button | squeaks |
 | click the wheel | hops there, lands on its bottom with its tail between its legs, and hops back |
 | scroll | gallops on the spot, down the page or up, and turns round when you scroll back |
-| do nothing | grooms itself, then curls up and sleeps |
+| do nothing | stands up on its hind legs and sniffs at the air, grooms itself, then curls up and sleeps |
 
 ## Requirements
 
