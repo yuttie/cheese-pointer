@@ -10,15 +10,15 @@
 
 mod build;
 mod gait;
-pub(crate) mod lash;
 mod particles;
+pub(crate) mod pratfall;
 
 pub use particles::{Kind as ParticleKind, Particle};
 
 use crate::camera;
 pub(crate) use build::Build;
 use gait::Gait;
-use glam::{Vec2, Vec3};
+use glam::Vec2;
 use particles::Rng;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::time::Duration;
@@ -61,7 +61,7 @@ const DRAG_THRESHOLD: f32 = 6.0;
 const BITE: f32 = 0.25;
 
 /// How long it takes to poke at something with the nose, in seconds.
-const POKE: f32 = 0.48;
+pub(crate) const POKE: f32 = 0.48;
 /// The nose has struck when this much of it is over.
 pub(crate) const POKED: f32 = 0.33;
 /// When it may draw back for the next one.
@@ -147,7 +147,6 @@ pub struct Pet {
     cursor: Vec2,
     cursor_moved: f32,
     pub(crate) nose: Vec2,
-    /// These two are without what [`Pet::spine`] adds.
     pub(crate) neck: Vec2,
     pub(crate) rump: Vec2,
     pub(crate) tail: [Vec2; TAIL_JOINTS],
@@ -168,7 +167,7 @@ pub struct Pet {
 
     // These count down to zero.
     poke: f32,
-    lash: f32,
+    pratfall: f32,
     chomp: f32,
     squeak: f32,
     startle: f32,
@@ -179,10 +178,10 @@ pub struct Pet {
     /// Whether it has been asked to do so once more.
     poke_again: bool,
 
-    /// Which side the tail comes from, as a factor. 0 is over the back.
-    lash_side: f32,
     /// Whether it has been asked to do so once more.
-    lash_again: bool,
+    pratfall_again: bool,
+    /// The side on which the tail sweeps over the ground, as a factor.
+    tail_side: f32,
 
     /// 0 is no wheel, 1 is a mouse inside a wheel; `wheel_left` counts down.
     wheel: f32,
@@ -235,9 +234,9 @@ impl Pet {
             poke: 0.0,
             poke_before: 1.0,
             poke_again: false,
-            lash: 0.0,
-            lash_side: 0.0,
-            lash_again: false,
+            pratfall: 0.0,
+            pratfall_again: false,
+            tail_side: 1.0,
             chomp: 0.0,
             squeak: 0.0,
             startle: 0.0,
@@ -308,7 +307,7 @@ impl Pet {
             self.poke_before = self.poke_progress();
             self.poke = POKE;
         }
-        self.update_lash(dt);
+        self.update_pratfall(dt);
         self.follow_nose(old_nose, dt);
         self.update_particles(dt);
 
@@ -384,10 +383,10 @@ impl Pet {
             },
             Event::Press(Button::Right) => self.squeak = 0.45,
             Event::Press(Button::Middle) => {
-                if self.lash == 0.0 {
-                    self.start_lash();
+                if self.pratfall == 0.0 {
+                    self.start_pratfall();
                 } else {
-                    self.lash_again = true;
+                    self.pratfall_again = true;
                 }
             },
             Event::Release(_) => {},
@@ -424,8 +423,9 @@ impl Pet {
         if !wanted && self.wheel < 0.001 {
             self.wheel = 0.0;
         }
-        // Slow down before it goes, so that it is seen to have been turning.
-        let running = self.wheel_left > 0.25;
+        // Slow down before it goes, so that it is seen to have been turning. It cannot
+        // run while it sits, either.
+        let running = self.wheel_left > 0.25 && self.pratfall == 0.0;
         let target = if running { WHEEL_SPEED } else { 0.0 };
         self.wheel_speed += (target - self.wheel_speed) * ease(7.0, dt);
         self.wheel_angle = (self.wheel_angle + self.wheel_speed * dt).rem_euclid(TAU);
@@ -460,76 +460,41 @@ impl Pet {
         1.0 - self.poke / POKE
     }
 
-    fn start_lash(&mut self) {
-        self.lash = lash::TIME;
-        // The side that is closer to the viewer.
-        self.lash_side = if self.nose.x < self.rump.x { -1.0 } else { 1.0 };
+    fn start_pratfall(&mut self) {
+        self.pratfall = pratfall::TIME;
+        let (back, tail) = (
+            self.rump - self.neck,
+            self.tail[TAIL_JOINTS - 1] - self.rump,
+        );
+        self.tail_side = if back.perp_dot(tail) < 0.0 { -1.0 } else { 1.0 };
         if self.wheel_left > 0.0 {
-            // There is no room for the body in the wheel, which stays until it is done.
-            self.lash_side = 0.0;
-            self.wheel_left = self.wheel_left.max(lash::TIME);
+            // The wheel stays until it is back on its feet.
+            self.wheel_left = self.wheel_left.max(pratfall::TIME);
         }
     }
 
-    fn update_lash(&mut self, dt: f32) {
-        // If it has to strike again, it hurries to get back into its place.
-        let back = self.lash_progress() > lash::STRIKE;
-        let hurry = if self.lash_again && back { 2.5 } else { 1.0 };
-        self.lash = (self.lash - hurry * dt).max(0.0);
-        if self.lash == 0.0 && self.lash_again {
-            self.lash_again = false;
-            self.start_lash();
-        }
-    }
-
-    fn lash_progress(&self) -> f32 {
-        1.0 - self.lash / lash::TIME
-    }
-
-    /// How far the body is [thrown](lash::throw) now.
-    fn thrown(&self) -> Vec3 {
-        lash::throw(self.lash_progress()) * (1.0 - 0.6 * self.hurry())
-    }
-
-    /// Where the forefeet and the hind feet are, those on the left first.
-    fn stance(&self) -> [[lash::Footing; 2]; 2] {
-        // It braces itself against the ground, but not when it is running. The
-        // forefeet reach less far, so they have to follow the body sooner.
-        let follow = |foot: lash::Footing, share: f32| lash::Footing {
-            thrown: foot.thrown.lerp(self.thrown(), share.min(1.0)),
-            ..foot
+    fn update_pratfall(&mut self, dt: f32) {
+        // Nothing can speed up a fall, but it gets up faster if it has to go on.
+        let landed = self.pratfall_progress() > pratfall::LANDED;
+        let hurry = match landed {
+            true if self.pratfall_again => 1.0,
+            true => self.hurry(),
+            false => 0.0,
         };
-        let (progress, hurry) = (self.lash_progress(), self.hurry());
-        let leading = [-1.0, 1.0].map(|side| side == self.lash_side);
-        [
-            leading.map(|leading| follow(lash::forefoot(progress, leading), 2.0 * hurry)),
-            leading.map(|leading| follow(lash::hind_foot(progress, leading), hurry)),
-        ]
+        self.pratfall = (self.pratfall - (1.0 + 1.5 * hurry) * dt).max(0.0);
+        if self.pratfall == 0.0 && self.pratfall_again {
+            self.pratfall_again = false;
+            self.start_pratfall();
+        }
+    }
+
+    fn pratfall_progress(&self) -> f32 {
+        1.0 - self.pratfall / pratfall::TIME
     }
 
     /// From 0 to 1, where it is running rather than walking.
     fn hurry(&self) -> f32 {
         ((self.speed / self.settings.size - 60.0) / 190.0).clamp(0.0, 1.0)
-    }
-
-    /// Where the nose, the neck and the rump are when the body is
-    /// [thrown](lash::throw).
-    pub(crate) fn spine(&self, thrown: Vec3) -> [Vec2; 3] {
-        let back = thrown.z * self.settings.size * self.lash_side.abs() * (1.0 - self.wheel);
-        let thrown = thrown * self.lash_side * (1.0 - self.wheel);
-        let bend = self.bend();
-        let limit = MAX_BEND.max(bend.abs());
-        let more = (bend + thrown.y).clamp(-limit, limit) - bend;
-        // The other way round, as the body is behind the nose.
-        let turn = |angle: f32, v: Vec2| Vec2::from_angle(-angle).rotate(v);
-        let head = turn(thrown.x, self.neck - self.nose);
-        let nose = self.nose + head.normalize_or_zero() * back;
-        let neck = nose + head;
-        [
-            nose,
-            neck,
-            neck + turn(thrown.x + more, self.rump - self.neck),
-        ]
     }
 
     /// Lets the body and the tail follow the nose, which has moved from `old`.
@@ -584,8 +549,8 @@ impl Pet {
 
     fn update_tail(&mut self, dt: f32) {
         let s = self.settings.size;
-        let [_, neck, rump] = self.spine(self.thrown());
-        let back = (rump - neck).normalize_or(Vec2::Y);
+        let rump = self.rump;
+        let back = (rump - self.neck).normalize_or(Vec2::Y);
         let side = back.perp();
         let resting = (1.0 - self.gait.going) * (1.0 - self.curl);
 
@@ -667,7 +632,7 @@ impl Pet {
             || self.groom > 0.0
             || self.bite != f32::from(self.carrying)
             || self.poke
-                + self.lash
+                + self.pratfall
                 + self.chomp
                 + self.squeak
                 + self.startle
@@ -731,7 +696,6 @@ impl Pet {
     /// Everything the renderer needs that is not a position.
     pub(crate) fn pose(&self) -> Pose {
         let asleep = self.mood() == Mood::Asleep;
-        let [forefeet, hind_feet] = self.stance();
         let startle = self.startle / 0.55;
         Pose {
             clock: self.clock,
@@ -740,11 +704,8 @@ impl Pet {
             curl: self.curl,
             poke: self.poke_progress(),
             poke_before: self.poke_before,
-            lash: self.lash_progress(),
-            lash_side: self.lash_side,
-            thrown: self.thrown(),
-            forefeet,
-            hind_feet,
+            pratfall: self.pratfall_progress(),
+            tail_side: self.tail_side,
             chomp: pulse(self.chomp, 0.26),
             squeak: 1.0 - self.squeak / 0.45,
             squeaking: self.squeak > 0.0,
@@ -769,13 +730,10 @@ pub(crate) struct Pose {
     pub poke: f32,
     /// How much of the one before was over when this one began.
     pub poke_before: f32,
-    /// The same for lashing the tail.
-    pub lash: f32,
-    pub lash_side: f32,
-    /// See [`Pet::thrown`] and [`Pet::stance`].
-    pub thrown: Vec3,
-    pub forefeet: [lash::Footing; 2],
-    pub hind_feet: [lash::Footing; 2],
+    /// The same for falling on its bottom.
+    pub pratfall: f32,
+    /// See [`Pet::tail_side`].
+    pub tail_side: f32,
     pub chomp: f32,
     /// Progress from 0 to 1.
     pub squeak: f32,

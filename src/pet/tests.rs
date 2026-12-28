@@ -368,72 +368,69 @@ fn the_tail_trails_calmly() {
         "it moves by {travelled} while the mouse rests"
     );
 }
-
-/// Clicks the wheel at the start of each of the `presses` and runs until the mouse
-/// is at rest. Calls `check` for every frame.
-fn lash_tail(presses: &[usize], mut check: impl FnMut(&Pet, usize)) {
+/// Clicks the wheel at the start of each of the `presses`, given in seconds, and says
+/// when the mouse lands and when it is back on its feet.
+fn falls(presses: &[f32], speed: f32) -> (Vec<f32>, f32) {
     let mut pet = pet(Role::Pointer);
-    let here = Vec2::new(800.0, 500.0);
-    for i in (0..60).rev() {
-        pet.update(FRAME, here - Vec2::X * i as f32 * 5.0, &[]);
-    }
-    run(&mut pet, 0.3, here);
-    let before = pet.spine(Vec3::ZERO);
-    for frame in 0..presses[presses.len() - 1] + 100 {
+    let mut cursor = Vec2::new(500.0, 500.0);
+    let mut landings = vec![];
+    for i in 0..400 {
+        let now = i as f32 * FRAME.as_secs_f32();
+        let due = |at: &f32| (now..now + FRAME.as_secs_f32()).contains(at);
         let press = [Event::Press(Button::Middle)];
-        let events = presses.contains(&frame).then_some(&press[..]);
-        pet.update(FRAME, here, events.unwrap_or_default());
-        assert_eq!(pet.tip(), here);
+        let events = presses.iter().any(due).then_some(&press[..]);
+        let before = pet.pratfall_progress();
+        cursor.x += speed * FRAME.as_secs_f32();
+        pet.update(FRAME, cursor, events.unwrap_or_default());
+        assert_eq!(pet.tip(), cursor);
         assert_intact(&pet);
-        check(&pet, frame);
-    }
-    assert_eq!(pet.lash, 0.0);
-    assert_eq!(pet.spine(pet.thrown()), before);
-}
-
-const STRIKE_FRAME: usize = (lash::TIME * lash::STRIKE * 60.0) as usize;
-
-#[test]
-fn it_throws_its_hips_around_to_lash_its_tail() {
-    // Once, and again before it is back.
-    for presses in [&[0][..], &[0, STRIKE_FRAME + 3]] {
-        let mut last = None;
-        let mut strikes = 0;
-        lash_tail(presses, |pet, frame| {
-            let [_, neck, rump] = pet.spine(pet.thrown());
-            let step = rump.distance(last.unwrap_or(rump));
-            assert!(step < 13.0, "it jumps by {step} in frame {frame}");
-            last = Some(rump);
-            // Towards the viewer.
-            strikes += usize::from(rump.y > neck.y + 20.0 && pet.lash_progress() < lash::STRIKE);
-        });
-        assert!(strikes >= presses.len(), "{strikes}");
-    }
-}
-
-#[test]
-fn its_feet_do_not_slide_when_it_lashes_its_tail() {
-    let mut last = [None; 4];
-    let mut steps = [0; 4];
-    lash_tail(&[0, STRIKE_FRAME + 3], |pet, frame| {
-        let body = pet.spine(pet.thrown());
-        let feet = pet.stance().concat();
-        for (i, foot) in feet.iter().enumerate() {
-            let stand = pet.spine(foot.thrown);
-            let (stood, lift) = last[i].unwrap_or((stand, 0.0));
-            if foot.lift == 0.0 && lift == 0.0 {
-                assert_eq!(stand, stood, "foot {i} slides in frame {frame}");
-            }
-            steps[i] += usize::from(foot.lift > 0.0 && lift == 0.0);
-            last[i] = Some((stand, foot.lift));
-            // The forefeet are at the neck and the hind feet at the rump.
-            let joint = if i < 2 { 1 } else { 2 };
-            let away = stand[joint].distance(body[joint]);
-            assert!(away < 16.0, "{away} is out of reach in frame {frame}");
+        if before < pratfall::LANDED && pet.pratfall_progress() >= pratfall::LANDED {
+            landings.push(now);
         }
-        let standing = feet.iter().filter(|foot| foot.lift == 0.0).count();
-        assert!(standing >= 2, "{standing} feet stand in frame {frame}");
-    });
-    // The tail comes from the right.
-    assert_eq!(steps, [4, 0, 6, 6]);
+        if now > 0.0 && pet.pratfall == 0.0 {
+            return (landings, now);
+        }
+        assert_eq!(pet.frame_budget(), None);
+    }
+    panic!("it never gets up");
+}
+
+#[test]
+fn it_falls_on_its_bottom_once_for_every_click_but_not_forever() {
+    let (once, up) = falls(&[0.0], 0.0);
+    assert_eq!(once.len(), 1);
+    assert!((0.25..0.35).contains(&once[0]), "{once:?}");
+    assert!((up - pratfall::TIME).abs() < 0.05, "{up}");
+
+    // It hurries for another one.
+    let (twice, _) = falls(&[0.0, 0.2], 0.0);
+    assert_eq!(twice.len(), 2);
+    assert!(twice[1] - twice[0] < 0.8, "{twice:?}");
+    // Before it is back on its feet, any more are one.
+    assert_eq!(falls(&[0.0, 0.2, 0.3, 0.4], 0.0).0.len(), 2);
+}
+
+#[test]
+fn it_gets_up_faster_when_the_pointer_moves_on() {
+    let (landings, up) = falls(&[0.0], 800.0);
+    assert_eq!(landings.len(), 1);
+    assert!(up < 0.75, "{up}");
+}
+
+#[test]
+fn the_wheel_waits_until_it_is_back_on_its_feet() {
+    let mut pet = pet(Role::Pointer);
+    let here = Vec2::new(500.0, 500.0);
+    pet.update(FRAME, here, &[Event::Scroll(1)]);
+    run(&mut pet, 0.6, here);
+    pet.update(FRAME, here, &[Event::Press(Button::Middle)]);
+    run(&mut pet, 0.6, here);
+    // It cannot run while it sits.
+    assert!(pet.wheel_speed < 0.2, "{}", pet.wheel_speed);
+    while pet.pratfall > 0.0 {
+        assert!(pet.wheel() > 0.9, "{}", pet.wheel());
+        pet.update(FRAME, here, &[]);
+    }
+    run(&mut pet, 1.5, here);
+    assert_eq!(pet.wheel(), 0.0);
 }

@@ -7,6 +7,7 @@
 //!
 //! Models are built at size 1.0 around the ground below the nose.
 
+mod bones;
 mod canvas;
 mod cheese;
 mod mouse;
@@ -227,6 +228,11 @@ impl Facing {
 
     fn direction(&self, ahead: f32, side: f32) -> Vec2 {
         self.forward * ahead + self.forward.perp() * side
+    }
+
+    /// The reverse: how far ahead and to the side that is.
+    fn seen(&self, way: Vec2) -> Vec2 {
+        Vec2::new(self.forward.dot(way), self.forward.perp().dot(way))
     }
 }
 
