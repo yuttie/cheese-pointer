@@ -82,8 +82,6 @@ follow = false     # true: keep the normal cursor, the mouse runs after it
 cheese = false     # true: the cursor is a piece of cheese, the mouse runs after it
 ```
 
-On Windows, `cheese` is not available yet.
-
 ## What it does to your session
 
 ### Hyprland

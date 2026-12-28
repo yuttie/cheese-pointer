@@ -1,7 +1,8 @@
 //! The Windows backend.
 //!
 //! The mouse is in a small window of its own that lies above all others and lets
-//! clicks through. It is no larger than the mouse and moves along with it.
+//! clicks through. It is no larger than the mouse and moves along with it. So is the
+//! cheese that it may run after.
 //!
 //! Windows has no logical space that spans all displays, so positions are physical
 //! pixels here. The pet gets them divided by the scale of the display that it is on.
@@ -144,13 +145,10 @@ fn create_window(name: &str, style: WINDOW_EX_STYLE, answer: WNDPROC) -> Result<
 fn run(config: Config) -> Result<()> {
     claim_instance()?;
     let role = config.settings.role;
-    if role == Role::CheeseHunter {
-        bail!("The cursor cannot be cheese on Windows yet.");
-    }
     let cursor = cursor().unwrap_or_default();
     let scale = overlay::scale_at(cursor);
     let mut app = App {
-        overlay: Overlay::new()?,
+        overlay: Overlay::new(role == Role::CheeseHunter)?,
         pet: Pet::new(config.settings, cursor / scale),
         look: config.look,
         cursor,

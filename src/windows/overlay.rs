@@ -93,15 +93,20 @@ pub fn answer_messages() {
 /// Shows the pet above all other windows.
 pub struct Overlay {
     mouse: Sprite,
+    /// Above the mouse, if there is any.
+    cheese: Option<Sprite>,
     /// The window that was above the pet even after it had been brought to the front,
     /// and when that was. `None` while it is hidden.
     raised: Option<(HWND, Instant)>,
 }
 
 impl Overlay {
-    pub fn new() -> Result<Self> {
+    pub fn new(with_cheese: bool) -> Result<Self> {
         Ok(Self {
             mouse: Sprite::new(NAME)?,
+            cheese: with_cheese
+                .then(|| Sprite::new("cheese-pointer cheese"))
+                .transpose()?,
             raised: None,
         })
     }
@@ -113,9 +118,16 @@ impl Overlay {
         self.mouse.show(&tile, |target| {
             render::draw(pet, look, target, origin, scale);
         })?;
+        if let (Some(sprite), Some(at)) = (&mut self.cheese, pet.cheese()) {
+            let tile = Tile::around(at * scale, render::cheese_reach(pet) * scale);
+            let origin = tile.corner.as_vec2() / scale;
+            sprite.show(&tile, |target| {
+                render::draw_cheese(pet, at, target, origin, scale);
+            })?;
+        }
 
         // A menu that has just been opened may be in front of it.
-        let above = self.mouse.above();
+        let above = self.above();
         let raised =
             (self.raised).is_some_and(|(before, at)| before == above && at.elapsed() < RAISE);
         if !raised {
@@ -126,13 +138,13 @@ impl Overlay {
 
     /// Brings the pet to the front, and returns the window that is above it even so.
     fn raise(&self) -> HWND {
-        self.mouse.raise();
-        let mut above = self.mouse.above();
+        self.put_in_front();
+        let mut above = self.above();
         // Another window may have come to the front at the same time, and must not be
         // taken for one that always stays there.
         for _ in 0..3 {
-            self.mouse.raise();
-            let before = std::mem::replace(&mut above, self.mouse.above());
+            self.put_in_front();
+            let before = std::mem::replace(&mut above, self.above());
             if above == before {
                 break;
             }
@@ -140,9 +152,28 @@ impl Overlay {
         above
     }
 
+    fn put_in_front(&self) {
+        // One below the other, as their order must not be wrong even for a moment.
+        let mut place = HWND_TOPMOST;
+        for sprite in self.sprites() {
+            sprite.put_below(place);
+            place = sprite.window;
+        }
+    }
+
+    /// The window directly above all of ours, if any.
+    fn above(&self) -> HWND {
+        (self.sprites().next()).map_or(null_mut(), Sprite::above)
+    }
+
+    /// From the top to the bottom.
+    fn sprites(&self) -> impl Iterator<Item = &Sprite> {
+        self.cheese.iter().chain([&self.mouse])
+    }
+
     /// Hides the pet until it is drawn again.
     pub fn hide(&mut self) {
-        self.mouse.hide();
+        self.sprites().for_each(Sprite::hide);
         self.raised = None;
     }
 }
@@ -164,8 +195,8 @@ impl Sprite {
         })
     }
 
-    /// Has `paint` fill the tile. It is not seen before the window is raised for the
-    /// first time.
+    /// Has `paint` fill the tile. It is not seen before the window gets its place
+    /// among the others.
     fn show(&mut self, tile: &Tile, paint: impl FnOnce(&mut PixmapMut)) -> Result<()> {
         let &Tile { corner, side } = tile;
         let canvas = match self.canvas.take() {
@@ -198,7 +229,7 @@ impl Sprite {
                 ULW_ALPHA,
             )
         };
-        check(updated != 0, "cannot show the mouse")
+        check(updated != 0, "cannot show a picture")
     }
 
     /// The window directly above this one, if any.
@@ -206,10 +237,11 @@ impl Sprite {
         unsafe { GetWindow(self.window, GW_HWNDPREV) }
     }
 
-    /// Puts it above all others and makes it visible if it is not yet.
-    fn raise(&self) {
+    /// Puts it directly below another window, or in front of all with `HWND_TOPMOST`,
+    /// and makes it visible if it is not yet.
+    fn put_below(&self, place: HWND) {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-        unsafe { SetWindowPos(self.window, HWND_TOPMOST, 0, 0, 0, 0, flags) };
+        unsafe { SetWindowPos(self.window, place, 0, 0, 0, 0, flags) };
     }
 
     fn hide(&self) {
@@ -238,10 +270,10 @@ struct Tile {
 }
 
 impl Tile {
-    /// The surroundings of the nose. The side only depends on `reach`.
-    fn around(nose: Vec2, reach: f32) -> Self {
+    /// The surroundings of a place, such as the tip of the nose. The side only depends on `reach`.
+    fn around(at: Vec2, reach: f32) -> Self {
         Self {
-            corner: (nose - reach).floor().as_ivec2(),
+            corner: (at - reach).floor().as_ivec2(),
             side: (2.0 * reach).ceil() as i32 + 1,
         }
     }
