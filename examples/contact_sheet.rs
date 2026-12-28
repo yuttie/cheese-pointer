@@ -1,7 +1,7 @@
 //! Renders the mouse in all its moods to one PNG, for looking at the artwork
 //! without a compositor: `cargo run --example contact_sheet -- sheet.png`
 
-use cheese_pointer::pet::{Button, Event, Pet, Settings};
+use cheese_pointer::pet::{Button, Event, Mood, Pet, Settings};
 use cheese_pointer::render::{Look, draw};
 use glam::Vec2;
 use std::f32::consts::TAU;
@@ -28,6 +28,24 @@ fn after(seconds: f32, path: impl Fn(f32) -> Vec2, events: &[(f32, Event)]) -> P
             .map(|(_, event)| *event)
             .collect();
         pet.update(FRAME, path(t), &due);
+    }
+    pet
+}
+
+/// A pet that has come from the right and been doing something by itself for so long.
+fn doing(mood: Mood, seconds: f32, from: Vec2) -> Pet {
+    let settings = Settings {
+        sleep_after: Duration::from_secs(3600),
+        ..Settings::default()
+    };
+    let mut pet = Pet::new(settings, from);
+    let mut frames = 0;
+    let mut left = (seconds / FRAME.as_secs_f32()) as usize;
+    while left > 0 {
+        let t = frames as f32 * FRAME.as_secs_f32();
+        pet.update(FRAME, from * (1.0 - 4.0 * t).max(0.0), &[]);
+        frames += 1;
+        left -= usize::from(pet.mood() == mood);
     }
     pet
 }
@@ -65,18 +83,10 @@ fn main() {
     let press = Event::Press(Button::Left);
     let scroll = [0.1, 0.4, 0.7, 1.0, 1.3, 1.6].map(|t| (t, Event::Scroll(1)));
     let moods = [
-        after(
-            15.02,
-            |t| Vec2::new((-400.0 * t).max(-90.0), (200.0 * t).min(40.0)),
-            &[],
-        ),
+        doing(Mood::Grooming, 1.14, Vec2::new(90.0, -40.0)),
         after(1.0, |t| Vec2::new(260.0 * t, 110.0 * t), &[(0.2, press)]),
         after(1.9, |t| Vec2::new((400.0 * t).min(40.0), 0.0), &scroll),
-        after(
-            6.2,
-            |t| Vec2::new((-400.0 * t).max(-90.0), (300.0 * t).min(60.0)),
-            &[],
-        ),
+        doing(Mood::Standing, 1.2, Vec2::new(90.0, -60.0)),
         after(
             25.0,
             |t| Vec2::new((-400.0 * t).max(-90.0), (200.0 * t).min(40.0)),

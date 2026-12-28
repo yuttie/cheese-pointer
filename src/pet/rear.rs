@@ -18,6 +18,8 @@ use std::f32::consts::TAU;
 pub const RAISE: f32 = 0.65;
 pub const DROP: f32 = 0.35;
 pub const HURRY: f32 = 0.2;
+/// How long all of it takes until it gets down.
+pub const LENGTH: f32 = 3.4;
 
 /// How often it sniffs per second. It could be more, but would only be a flicker on a
 /// display of 60 Hz then.
