@@ -6,15 +6,16 @@
 //! the length without the tail.
 //! Lengths are in logical pixels at size 1.0.
 
+use super::bones::{Back, Swing, Tail, lying, reach, upright};
 use super::canvas::{Canvas, disc, finish};
 use super::sculpt::{Ball, Corner, Flesh, Rgb, Sculpt, Tint, mix};
 use super::wheel::Wheel;
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project, seen_at};
-use crate::pet::lash::{Footing, STRIKE, hop};
-use crate::pet::{Build, POKED, Pet, Pose, TAIL_JOINTS, smooth};
-use glam::{Vec2, Vec3};
-use std::f32::consts::{PI, TAU};
+use crate::pet::pratfall::{self, LANDED, Posture, tail_swing};
+use crate::pet::{Build, POKE, POKED, Pet, Pose, TAIL_JOINTS, smooth};
+use glam::{Vec2, Vec3, Vec3Swizzles};
+use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
 
 /// How long the head is in the description of its parts below. That of the trunk
@@ -33,6 +34,15 @@ const TRUNK: [(f32, f32, f32); 7] = [
     (0.93, 5.2, 4.5),
     (1.0, 3.6, 2.0),
 ];
+
+/// Where the hip joints are along the trunk, and how high.
+const HIPS: f32 = 0.72;
+const HIP_HEIGHT: f32 = 6.6;
+
+/// How long the bones of a foreleg and of a hind leg are: from the shoulder to the
+/// elbow, the wrist and the palm, and from the hip to the knee, the heel and the sole.
+const FORELEG: [f32; 3] = [2.47, 3.18, 1.75];
+const HIND_LEG: [f32; 3] = [4.77, 5.23, 4.9];
 
 /// Where the skull sits on the spine.
 const NECK_HEIGHT: f32 = 7.6;
@@ -105,15 +115,6 @@ impl Poke {
         from.lerp(to, t)
     }
 
-    /// How it raises its head out of the way when its own tail strikes the hot spot.
-    /// In the wheel it is only the head that can draw back.
-    fn dodge(progress: f32, in_wheel: bool) -> Self {
-        let away = smooth((progress - 0.14) / 0.16) * (1.0 - smooth((progress - 0.5) / 0.35));
-        // The neck stays where it is.
-        let up = poke(if in_wheel { -8.0 } else { 0.0 }, 3.0, 0.25);
-        poke(0.0, 0.0, 0.0).lerp(up, away)
-    }
-
     fn lerp(self, to: Self, t: f32) -> Self {
         let mix = |a: f32, b: f32| a + (b - a) * t;
         poke(
@@ -128,57 +129,48 @@ const fn poke(ahead: f32, up: f32, nod: f32) -> Poke {
     Poke { ahead, up, nod }
 }
 
-/// Swings the tail towards `out` and around, by an `arc` in radians, until its tip
-/// strikes `target`, and back again.
-pub(super) fn lash(
-    rest: [Vec3; TAIL_JOINTS],
-    target: Vec3,
-    out: Vec3,
-    arc: f32,
-    progress: f32,
-) -> [Vec3; TAIL_JOINTS] {
-    /// The body moves before the tail does.
-    const START: f32 = 0.14;
-    /// How much later the tip moves than the root, which makes it a lash.
-    const LAG: f32 = 0.1;
-    /// It goes back when this much is over.
-    const BACK: f32 = 0.52;
-    const LINKS: f32 = (TAIL_JOINTS - 1) as f32;
-    if progress >= 1.0 {
-        return rest;
-    }
-    let way = target - rest[0];
-    let ahead = way.normalize_or(Vec3::NEG_Y);
-    let out = out.reject_from_normalized(ahead).normalize_or(Vec3::Z);
-    let aside = ahead.cross(out);
-    // A tail is only as long as the body, so it has to stretch.
-    let link = way.length() * (arc / LINKS / 2.0).sin() / (arc / 2.0).sin();
+/// The height and the thickness of a part of the [`TRUNK`].
+fn flesh_out(build: &Build, (along, up, r): (f32, f32, f32)) -> (f32, f32) {
+    // Fat gathers around the belly and the hips. It rounds the back and lets the
+    // belly sag.
+    let fat = r * build.fat * (along.powf(1.3) * PI).sin().max(0.0).powf(0.8);
+    ((up + 0.6 * fat) * build.girth, (r + fat) * build.girth)
+}
 
-    let mut tail = rest;
-    let mut from = 0.0;
-    for i in 1..TAIL_JOINTS {
-        let along = (i as f32 - 0.5) / LINKS;
-        let up = ((progress - START - LAG * along) / (STRIKE - START - LAG)).clamp(0.0, 1.0);
-        let down = ((progress + LAG * along - BACK) / (1.0 - BACK)).clamp(0.0, 1.0);
-        // It gets faster and faster until it strikes.
-        let swung = up.powf(1.6) * (1.0 - smooth(down));
-
-        let lying = rest[i] - rest[i - 1];
-        let mix = |a: f32, b: f32| a + (b - a) * swung;
-        // Angles are from behind, over `out`, to the target. A tail that is wrapped
-        // around the body may go past either end, so count on from the link before.
-        let angle = lying.dot(out).atan2(-lying.dot(ahead));
-        from += (angle - from + PI).rem_euclid(TAU) - PI;
-        let angle = mix(from, PI + arc * (along - 0.5));
-        let tilt = (lying.dot(aside) / lying.length()).clamp(-1.0, 1.0).asin() * (1.0 - swung);
-        // It only stretches when it is about to strike.
-        let length = lying.length() + (link - lying.length()) * swung.powi(3);
-        let way = (out * angle.sin() - ahead * angle.cos()) * tilt.cos() + aside * tilt.sin();
-        tail[i] = tail[i - 1] + way * length;
-        // The rest lies on the ground.
-        tail[i].z = tail[i].z.max(0.9);
-    }
-    tail
+/// The back of a mouse that holds itself like that.
+fn bend(build: &Build, posture: &Posture) -> Back<{ TRUNK.len() }> {
+    /// Its bottom is soft and gives way when it sits on it.
+    const FIRM: f32 = 0.88;
+    // The backbone, which keeps its length, is above the middle of the trunk.
+    let rest = TRUNK.map(|part| {
+        let (up, r) = flesh_out(build, part);
+        Vec2::new(-part.0 * build.trunk, up + 0.4 * r)
+    });
+    let [pelvis, loins, chest, neck] = posture.back;
+    let mut back = Back::new(
+        rest,
+        [
+            neck,
+            neck.midpoint(chest),
+            chest,
+            loins,
+            pelvis,
+            pelvis,
+            pelvis,
+        ],
+    );
+    let hip = Vec2::new(-HIPS * build.trunk, HIP_HEIGHT * build.girth);
+    let from = back.place(hip);
+    // How high the hips have to be for nothing to be below the ground.
+    let sitting = (TRUNK[3..].iter())
+        .map(|part| {
+            let (up, r) = flesh_out(build, *part);
+            FIRM * r - (back.place(Vec2::new(-part.0 * build.trunk, up)) - from).y
+        })
+        .fold(0.0, f32::max);
+    let height = hip.y + (sitting - hip.y) * posture.seated + posture.lift * build.girth;
+    back.shift(Vec2::new(hip.x + posture.shift * build.girth, height) - from);
+    back
 }
 
 /// The line from the nose over the neck to the rump, as seen from above.
@@ -224,7 +216,7 @@ pub struct Model {
     /// The size of the head compared to its description.
     head_scale: f32,
     spine: Spine,
-    tail: [Vec3; TAIL_JOINTS],
+    tail: Tail,
     in_wheel: f32,
     /// How much the trunk is flattened by lying down.
     squat: f32,
@@ -235,12 +227,11 @@ pub struct Model {
     poke: Poke,
     /// How far a poke has moved the neck.
     lean: Vec3,
-    /// How far the hips are raised to throw the tail.
-    hop: f32,
-    /// The spines that the feet belong to, which is not the real one when the body
-    /// moves above them, and how far the feet are off the ground for that.
-    forefeet: [(Spine, f32); 2],
-    hind_feet: [(Spine, f32); 2],
+    /// How it holds itself when it falls on its bottom.
+    posture: Posture,
+    back: Back<{ TRUNK.len() }>,
+    /// How far that moves the neck.
+    raised: Vec3,
 }
 
 /// The colours of the coat as the sculpture needs them.
@@ -293,103 +284,127 @@ impl Model {
     pub fn new(pet: &Pet, pose: &Pose) -> Self {
         let size = pet.settings().size;
         let place = |p: Vec2| (p - pet.nose) / size;
-        let spine = |thrown: Vec3| {
-            let [nose, neck, rump] = pet.spine(thrown);
-            let forward = (nose - neck).normalize_or(Vec2::NEG_Y);
-            Spine {
-                head: Facing {
-                    at: place(nose),
-                    forward,
-                },
-                body: Facing {
-                    at: place(neck),
-                    forward: (neck - rump).normalize_or(forward),
-                },
-            }
+        let build = *pet.build();
+        let forward = (pet.nose - pet.neck).normalize_or(Vec2::NEG_Y);
+        let head = Facing {
+            at: Vec2::ZERO,
+            forward,
         };
-        let Spine { head, body } = spine(pose.thrown);
-        // Neither has it a firm stand in the wheel nor does it need one.
-        let hop_height = 5.0 * pose.lash_side.abs() * (1.0 - pose.wheel);
-        let foot = |foot: Footing| (spine(foot.thrown), 0.7 * hop_height * foot.lift);
-        let at_rest = spine(Vec3::ZERO).head;
+        let body = Facing {
+            at: place(pet.neck),
+            forward: (pet.neck - pet.rump).normalize_or(forward),
+        };
         // How far it looks up the screen.
         let away = (-head.forward.y).max(0.0);
-        let wheel = Wheel::new(at_rest, pet.build(), pose);
-        let tail = std::array::from_fn(|i| {
-            let height = 0.9 + 2.5 * (1.0 - i as f32 / 4.0).max(0.0).powi(2);
-            // A tail is never quite straight, but it keeps its shape.
-            let along = pet.tail[i.max(1)] - pet.tail[i.max(1) - 1];
-            let bow = 1.5 * (i as f32 / TAIL_JOINTS as f32 * 1.6 * PI).sin();
-            let lying = place(pet.tail[i]) + along.normalize_or_zero().perp() * bow;
-            lying.extend(height)
-        });
+        let posture = pratfall::posture(pose.pratfall);
         let mut model = Self {
             nose: Vec3::ZERO,
-            wheel,
-            build: *pet.build(),
-            head_scale: pet.build().head / HEAD_LENGTH,
+            wheel: Wheel::new(head, &build, pose),
+            build,
+            head_scale: build.head / HEAD_LENGTH,
             spine: Spine { head, body },
-            tail,
+            tail: [Vec3::ZERO; TAIL_JOINTS],
             in_wheel: pose.wheel,
             poke: poke(0.0, 0.0, 0.0),
             lean: Vec3::ZERO,
-            hop: hop_height * hop(pose.lash),
-            forefeet: pose.forefeet.map(foot),
-            hind_feet: pose.hind_feet.map(foot),
+            back: bend(&build, &posture),
+            posture: pratfall::posture(0.0),
+            raised: Vec3::ZERO,
             squat: 1.0 - 0.14 * pose.curl,
             // It looks straight ahead, but when it runs away, it raises its head
             // just enough to keep the nose in sight.
             pitch: 0.14 * (1.0 - pose.curl * (1.0 - away)) + 0.25 * away,
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.jolt,
         };
-        // Throwing the tail moves the head away from there.
-        model.nose = model.on_head(NOSE) - head.at.extend(0.0);
-        for (i, joint) in model.tail.iter_mut().enumerate() {
-            joint.z += model.hop * (1.0 - i as f32 / 4.0).max(0.0);
-        }
-        // The wheel may come or go while it lashes its tail, which it only does the
-        // way that it began.
-        let mut in_wheel = std::array::from_fn(|i| model.wheel.tail_joint(i, pose.clock));
-        if pose.lash_side == 0.0 {
-            // Over the back, the arc has to be high enough not to touch it.
-            in_wheel = lash(in_wheel, model.nose, Vec3::Z, 3.2, pose.lash);
-        } else {
-            let side = (body.forward.perp() * pose.lash_side).extend(0.3);
-            // It strikes the ground, right where the user sees the hot spot.
-            model.tail = lash(model.tail, seen_at(model.nose, 0.9), side, 2.6, pose.lash);
-        }
-        for (joint, in_wheel) in model.tail.iter_mut().zip(in_wheel) {
-            *joint = joint.lerp(in_wheel, pose.wheel);
-        }
+        model.nose = model.on_head(NOSE);
+        model.posture = posture;
         let neck = model.on_head(Vec3::ZERO);
-        let (poked, dodged) = (
-            Poke::at(pose.poke, pose.poke_before),
-            Poke::dodge(pose.lash, pose.lash_side == 0.0),
-        );
-        model.poke = poke(
-            poked.ahead + dodged.ahead,
-            poked.up + dodged.up,
-            poked.nod + dodged.nod,
-        );
+        model.poke = Poke::at(pose.poke, pose.poke_before);
         // Lowering the head would hide the nose behind it then.
         if model.poke.nod < 0.0 {
             model.poke.nod *= 1.0 - away;
         }
         model.pitch += model.poke.nod;
         model.lean = model.on_head(Vec3::ZERO) - neck;
+
+        let up = NECK_HEIGHT * build.girth;
+        model.raised = model.at(build.head, 0.0, up) - model.stand(build.head, 0.0, up);
+        model.tail = model.swing_tail(pose, pet.tail.map(place));
         model
+    }
+
+    /// The joints of the tail, which lies on the ground at the given places while
+    /// nothing else moves it.
+    fn swing_tail(&self, pose: &Pose, places: [Vec2; TAIL_JOINTS]) -> Tail {
+        /// Half of its thickness.
+        const LYING: f32 = 0.9;
+        let root = |place: &dyn Fn(f32, f32, f32) -> Vec3| {
+            place(self.build.head + self.build.trunk + 2.0, 0.0, LYING + 2.5)
+        };
+        let moved = root(&|behind, side, up| self.at(behind, side, up))
+            - root(&|behind, side, up| self.stand(behind, side, up));
+        let near = |i: usize, links: f32| (1.0 - i as f32 / links).max(0.0).powi(2);
+        let rest: Tail = std::array::from_fn(|i| {
+            // A tail is never quite straight, but it keeps its shape.
+            let along = places[i.max(1)] - places[i.max(1) - 1];
+            let bow = 1.5 * (i as f32 / TAIL_JOINTS as f32 * 1.6 * PI).sin();
+            let lying = places[i] + along.normalize_or_zero().perp() * bow;
+            lying.extend(LYING + 2.5 * near(i, 4.0))
+        });
+        let in_wheel: Tail = std::array::from_fn(|i| self.wheel.tail_joint(i, pose.clock));
+        if pose.pratfall >= 1.0 {
+            return std::array::from_fn(|i| rest[i].lerp(in_wheel[i], pose.wheel));
+        }
+        let swung = |along: f32| tail_swing(pose.pratfall, along);
+        // The tip gets to where the user sees the hot spot. That is on the ground or, if
+        // it is too far away there, above it.
+        let length = 0.99 * self.build.tail_segment * (TAIL_JOINTS - 1) as f32;
+        let target = seen_at(self.nose, LYING);
+        let way = target.xy() - rest[0].xy() - moved.xy();
+        let short = way.length_squared() - length * length;
+        let closer = -way.y - (way.y * way.y - short).max(0.0).sqrt();
+        let most = self.nose.y - target.y;
+        let raised = (closer / most).clamp(0.0, 1.0) * self.posture.seated;
+        let target = target.lerp(self.nose, raised);
+        let on_ground = Swing {
+            root: rest[0] + moved,
+            target,
+            side: pose.tail_side,
+            winding: self.posture.seated,
+            swung: &swung,
+            ground: &|_| LYING,
+        };
+        // The higher its root, the more of it hangs in the air.
+        let hanging = (4.0 + 0.4 * moved.z).clamp(4.0, 10.0);
+        let hung = |i: usize| moved.z * near(i, hanging);
+        let links = lying(&rest, on_ground.back(), hung);
+        if pose.wheel == 0.0 {
+            return on_ground.tail(&links);
+        }
+        // Behind the rump, where the wheel gets steep, the tail rises by itself.
+        let rump = self.build.head + self.build.trunk;
+        let floor =
+            |at: Vec2| LYING + (self.wheel).floor((-at.dot(self.spine.head.forward)).min(rump));
+        let up_the_wheel = Swing {
+            root: in_wheel[0] + moved,
+            ground: &floor,
+            ..on_ground
+        };
+        let up_the_wheel = up_the_wheel.tail(&upright(&in_wheel, up_the_wheel.back()));
+        let on_ground = on_ground.tail(&links);
+        std::array::from_fn(|i| on_ground[i].lerp(up_the_wheel[i], pose.wheel))
     }
 
     /// A point of the body, `behind` the tip of the nose along the spine.
     fn at(&self, behind: f32, side: f32, up: f32) -> Vec3 {
-        let back = ((behind - self.build.head) / self.build.trunk).clamp(0.0, 1.0);
-        self.on(&self.spine, behind, side, up) + Vec3::Z * self.hop * back
+        let at = self.back.place(Vec2::new(self.build.head - behind, up));
+        self.stand(self.build.head - at.x, side, at.y)
     }
 
-    /// The same for something that belongs to another spine.
-    fn on(&self, spine: &Spine, behind: f32, side: f32, up: f32) -> Vec3 {
+    /// The same for something that does not move along with the back.
+    fn stand(&self, behind: f32, side: f32, up: f32) -> Vec3 {
         let up = up * self.squat + self.in_wheel * self.wheel.floor(behind);
-        spine
+        self.spine
             .point(behind, behind - self.build.head, side)
             .extend(up)
     }
@@ -408,35 +423,33 @@ impl Model {
         let turn = Vec2::from_angle(self.pitch);
         let nod = |p: Vec3| turn.rotate(Vec2::new(p.x, p.z));
         let (point, side, nose) = (nod(point), point.y, nod(NOSE * self.head_scale));
+        let neck = nod((NOSE - NOSE * self.swell) * self.head_scale);
         // The neck carries the head, but a poke turns it around the nose.
         let rest = Vec2::from_angle(self.pitch - self.poke.nod)
             .rotate(Vec2::new(NOSE.x, NOSE.z) * self.head_scale);
-        let up = NECK_HEIGHT * self.build.girth + rest.y + point.y - nose.y + self.poke.up;
+        let up = NECK_HEIGHT * self.build.girth + rest.y - nose.y + self.poke.up;
         let floor = self.in_wheel * self.wheel.floor(nose.x - point.x);
-        (self.spine.head).point(point.x - nose.x + self.poke.ahead, side, up + floor)
+        // Sitting, it turns around the neck instead.
+        let point = Vec2::from_angle(self.posture.head).rotate(point - neck) + neck;
+        let ahead = point.x - nose.x + self.poke.ahead;
+        (self.spine.head).point(ahead, side, up + point.y + floor) + self.raised
     }
 
-    /// How far the tail is from the head, or less than 0 if it is inside.
+    /// How high the lowest part of its trunk is above the ground.
     #[cfg(test)]
-    pub fn tail_to_head(&self) -> f32 {
-        let mirrored = |side: f32| JAW.map(|(at, r)| (at * Vec3::new(1.0, side, 1.0), r));
-        let lines = [&SKULL[..], &mirrored(1.0), &mirrored(-1.0)];
-        let fine = |t: f32| move |[a, b]: [Vec3; 2]| a.lerp(b, t);
-        let steps = || (0..=8).map(|i| i as f32 / 8.0);
-        let mut nearest = f32::MAX;
-        for pair in lines.iter().flat_map(|line| line.windows(2)) {
-            for t in steps() {
-                let at = self.on_head(fine(t)([pair[0].0, pair[1].0]));
-                let r = (pair[0].1 + (pair[1].1 - pair[0].1) * t) * self.head_scale;
-                for joints in self.tail.windows(2) {
-                    for u in steps() {
-                        let joint = fine(u)([joints[0], joints[1]]);
-                        nearest = nearest.min(joint.distance(at) - r);
-                    }
-                }
-            }
-        }
-        nearest
+    pub fn bottom(&self) -> f32 {
+        let low = TRUNK.map(|part| {
+            let (up, r) = flesh_out(&self.build, part);
+            self.at(self.build.head + part.0 * self.build.trunk, 0.0, up)
+                .z
+                - r
+        });
+        low.into_iter().fold(f32::MAX, f32::min)
+    }
+
+    #[cfg(test)]
+    pub fn tail(&self) -> &Tail {
+        &self.tail
     }
 
     /// Points all over the body, as seen from the hot spot.
@@ -454,7 +467,8 @@ impl Model {
         for side in [-1.0, 1.0] {
             let (foreleg, _) = self.front_leg_at(pose, side);
             marks.extend(foreleg.map(|at| ("foreleg", at)));
-            marks.extend((self.hind_leg_at(pose, side)).map(|at| ("hind leg", at)));
+            let (hind_leg, _) = self.hind_leg_at(pose, side);
+            marks.extend(hind_leg.map(|at| ("hind leg", at)));
         }
         marks.extend(self.tail.map(|at| ("tail", at)));
         for (ahead, side) in CARRIED {
@@ -470,7 +484,8 @@ impl Model {
 
     /// The same for a direction.
     fn head_direction(&self, direction: Vec3) -> Vec3 {
-        let turned = Vec2::from_angle(self.pitch).rotate(Vec2::new(direction.x, direction.z));
+        let turn = Vec2::from_angle(self.pitch + self.posture.head);
+        let turned = turn.rotate(Vec2::new(direction.x, direction.z));
         self.spine
             .head
             .direction(turned.x, direction.y)
@@ -527,14 +542,11 @@ impl Model {
         let breath = 0.025 * (pose.clock * 2.4).sin() * (1.0 + pose.curl);
         // The back is bent when the mouse draws back.
         let bounce = pose.gait.arch() - 0.25 * self.poke.ahead;
-        let spine = TRUNK.map(|(along, up, r)| {
+        let spine = TRUNK.map(|part| {
+            let along = part.0;
             // Neither the neck nor the root of the tail moves by itself.
             let free = (along * PI).sin();
-            // Fat gathers around the belly and the hips. It rounds the back and
-            // lets the belly sag.
-            let fat = r * self.build.fat * (along.powf(1.3) * PI).sin().max(0.0).powf(0.8);
-            let up = (up + 0.6 * fat) * self.build.girth;
-            let r = (r + fat) * self.build.girth;
+            let (up, r) = flesh_out(&self.build, part);
             let at = self.at(
                 self.build.head + along * self.build.trunk,
                 0.0,
@@ -785,11 +797,33 @@ impl Model {
             4.8 * apart,
             3.4 * girth + 0.3 * lift,
         ) + self.leaning(0.1) * 0.5;
-        let (spine, off_ground) = &self.forefeet[usize::from(side > 0.0)];
-        let stand = |behind, side, up| self.on(spine, behind, side, up + off_ground);
-        let wrist = stand(paw + 1.6 * girth, 4.7 * apart, 1.9 * girth + lift);
-        let palm = stand(paw, 4.8 * apart, 1.2 * girth + lift);
-        let ahead = spine.head.direction(1.0, side * 0.12).extend(0.0);
+        let wrist = self.stand(paw + 1.6 * girth, 4.7 * apart, 1.9 * girth + lift);
+        let palm = self.stand(paw, 4.8 * apart, 1.2 * girth + lift);
+        let level = self.spine.head.direction(1.0, side * 0.12).extend(0.0);
+        let posed = self.posture.posed;
+        let mut joints = [shoulder, elbow, wrist, palm];
+        let mut ahead = level;
+        if posed > 0.0 {
+            let foot = &self.posture.forefeet;
+            // All of these are ahead of the nose, to the side and up.
+            let from = self.trunk_joint(chest + 2.6 * girth, 3.4 * apart, 5.4 * girth);
+            let spread = side * foot.apart;
+            let planted = Vec3::new(-chest + 1.4 * girth, 4.8 * apart, 1.2 * girth);
+            let free = from + Vec3::new(foot.free.x, side * 1.4 + spread, foot.free.y) * girth;
+            let mut palm = planted.lerp(free, foot.freed);
+            if side != pose.tail_side {
+                palm.z += self.posture.steps[0] * girth;
+            }
+            let hand = Vec3::new(foot.pitch.cos(), 0.0, foot.pitch.sin());
+            // Elbows point backwards.
+            let [_, elbow, wrist, palm] = self.bent_leg(from, palm, hand, FORELEG, -1.0, side);
+            let elbow = elbow + self.leaning(0.1) * 0.5;
+            for (joint, to) in joints[1..].iter_mut().zip([elbow, wrist, palm]) {
+                *joint = joint.lerp(to, posed);
+            }
+            let direction = level * hand.x + Vec3::Z * hand.z;
+            ahead = ahead.lerp(direction, posed * foot.freed);
+        }
 
         // Grooming, it rubs its face.
         let rub = 1.1 * (pose.clock * 15.0 + side).sin();
@@ -799,6 +833,7 @@ impl Model {
         let bent = self.at(chest, 1.2 * apart, -1.4 * girth) - self.at(chest, 0.0, 0.0);
         let raised_elbow = shoulder.midpoint(raised_wrist) + bent;
         let raised_ahead = self.head_direction(Vec3::new(0.7, -side * 0.35, 0.6));
+        let [_, elbow, wrist, palm] = joints;
         let joints = [
             shoulder,
             elbow.lerp(raised_elbow, pose.groom),
@@ -832,43 +867,92 @@ impl Model {
         self.toes(sculpt, palette, palm, ahead, 4, 1.4);
     }
 
-    /// Where the hip, the knee, the heel and the sole of a hind leg are.
-    fn hind_leg_at(&self, pose: &Pose, side: f32) -> [Vec3; 4] {
+    /// Where a point of the trunk is ahead of the nose, to the side and up, as if
+    /// the mouse was straight and on level ground.
+    fn trunk_joint(&self, behind: f32, side: f32, up: f32) -> Vec3 {
+        let at = self.back.place(Vec2::new(self.build.head - behind, up));
+        Vec3::new(at.x - self.build.head, side, at.y)
+    }
+
+    /// The joints of a leg whose bones have the given lengths. All that is given is
+    /// like a [`trunk_joint`](Self::trunk_joint): where the leg starts, which way its
+    /// foot points, and where that ends if the leg is long enough. The joint in the
+    /// middle points `ahead` or, if that is negative, back, and a little outwards.
+    fn bent_leg(
+        &self,
+        from: Vec3,
+        end: Vec3,
+        foot: Vec3,
+        bones: [f32; 3],
+        ahead: f32,
+        side: f32,
+    ) -> [Vec3; 4] {
+        let girth = self.build.girth;
+        let [upper, lower, last] = bones.map(|length| length * girth);
+        let ankle = end - foot * last;
+        let way = ankle - from;
+        let towards = Vec3::new(-way.z * ahead, side * 1.5 * girth, way.x * ahead);
+        let [middle, ankle] = reach(from, ankle, (upper, lower), towards);
+        [from, middle, ankle, ankle + foot * last].map(|at| self.stand(-at.x, at.y, at.z))
+    }
+
+    /// Where the hip, the knee, the heel and the sole of a hind leg are, and which
+    /// way its toes point.
+    pub fn hind_leg_at(&self, pose: &Pose, side: f32) -> ([Vec3; 4], Vec3) {
         let girth = self.build.girth;
         let apart = side * girth * (1.0 + 0.55 * self.build.fat);
         let step = pose.gait.hind_foot(side > 0.0);
-        let (spine, off_ground) = &self.hind_feet[usize::from(side > 0.0)];
-        let stand = |behind, side, up| self.on(spine, behind, side, up + off_ground);
         let (swing, lift) = (step.ahead, step.up);
-        let hips = self.build.head + 0.72 * self.build.trunk;
-        let hip = self.at(hips, 3.0 * apart, 6.6 * girth) + self.leaning(0.72);
-        let knee = (
+        let hips = self.build.head + HIPS * self.build.trunk;
+        let hip = self.at(hips, 3.0 * apart, HIP_HEIGHT * girth) + self.leaning(HIPS);
+        let knee = self.stand(
             hips - 3.6 * girth - 0.5 * swing,
             5.4 * apart,
             4.6 * girth + 0.4 * lift,
-        );
-        // It is between the hip and the foot, which may not be below each other.
-        let knee = self
-            .at(knee.0, knee.1, knee.2)
-            .midpoint(stand(knee.0, knee.1, knee.2))
-            + self.leaning(0.72) * 0.5;
-        let heel = stand(
+        ) + self.leaning(HIPS) * 0.5;
+        let heel = self.stand(
             hips + 0.6 * girth - swing,
             5.8 * apart,
             1.5 * girth + 0.8 * lift,
         );
-        let sole = stand(
+        let sole = self.stand(
             hips - 4.2 * girth - swing,
             6.7 * apart,
             1.1 * girth + 0.5 * lift,
         );
-        [hip, knee, heel, sole]
+        let posed = self.posture.posed;
+        let mut joints = [hip, knee, heel, sole];
+        let mut ahead = self.spine.body.direction(1.0, side * 0.15).extend(0.0);
+        if posed > 0.0 {
+            let foot = &self.posture.hind_feet;
+            let from = self.trunk_joint(hips, 3.0 * apart, HIP_HEIGHT * girth);
+            let planted = Vec2::new(-hips, 0.0) + (Vec2::new(4.2, 1.1) + foot.planted) * girth;
+            let free = from.xz() + foot.free * girth;
+            let at = planted.lerp(free, foot.freed);
+            let mut sole = Vec3::new(at.x, 6.7 * apart + side * foot.apart * girth, at.y);
+            if side != pose.tail_side {
+                sole.z += self.posture.steps[1] * girth;
+            }
+            // The toes point a little outwards.
+            let out = 0.19 + 0.1 * foot.apart;
+            let flat = Vec2::from_angle(side * out);
+            let foot = (flat * foot.pitch.cos()).extend(foot.pitch.sin());
+            // Knees point ahead.
+            let [_, knee, heel, sole] = self.bent_leg(from, sole, foot, HIND_LEG, 1.0, side);
+            let knee = knee + self.leaning(HIPS) * 0.5;
+            for (joint, to) in joints[1..].iter_mut().zip([knee, heel, sole]) {
+                *joint = joint.lerp(to, posed);
+            }
+            let direction = (self.spine.body.direction(foot.x, foot.y)).extend(foot.z);
+            ahead = ahead.lerp(direction, posed);
+        }
+        (joints, ahead.normalize_or(Vec3::X))
     }
 
     fn hind_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
         let girth = self.build.girth;
         let thick = girth * (1.0 + 0.6 * self.build.fat);
-        let [hip, knee, heel, sole] = self.hind_leg_at(pose, side);
+        let ([hip, knee, heel, sole], ahead) = self.hind_leg_at(pose, side);
         let thigh = [
             ball(hip, 5.0 * thick, palette.fur),
             ball(knee, 3.3 * thick, palette.fur),
@@ -886,8 +970,6 @@ impl Model {
             ],
             palette.skin_flesh(),
         );
-        let (spine, _) = &self.hind_feet[usize::from(side > 0.0)];
-        let ahead = spine.body.direction(1.0, side * 0.15).extend(0.0);
         self.toes(sculpt, palette, sole, ahead, 5, 1.5);
     }
 
@@ -1023,14 +1105,15 @@ impl Model {
         }
     }
 
-    /// A ring spreads from where the nose has hit.
+    /// A ring spreads from where the nose or the tail has hit.
     fn hit(&self, canvas: &mut Canvas, pose: &Pose) {
-        for (progress, strike) in [
-            (pose.poke_before + pose.poke, POKED),
-            (pose.poke, POKED),
-            (pose.lash, STRIKE),
+        let fallen = (pose.pratfall - LANDED) * pratfall::TIME;
+        for since in [
+            (pose.poke_before + pose.poke - POKED) * POKE,
+            (pose.poke - POKED) * POKE,
+            fallen,
         ] {
-            let t = (progress - strike) / (1.0 - strike);
+            let t = since / ((1.0 - POKED) * POKE);
             if !(0.0..1.0).contains(&t) {
                 continue;
             }
@@ -1058,7 +1141,7 @@ impl Model {
 
     fn startle(&self, canvas: &mut Canvas, pose: &Pose) {
         let lift = 5.0 * (1.0 - pose.startle);
-        let at = project(self.at(self.build.head, 0.0, 26.0 + lift));
+        let at = project(self.stand(self.build.head, 0.0, 26.0 + lift) + self.raised);
         let alpha = (pose.startle * 2.0).min(1.0);
         for (width, color) in [(5.0, Color::WHITE), (2.8, rgb(232, 84, 72))] {
             for (from, to) in [(-9.0, -3.0), (1.6, 1.7)] {

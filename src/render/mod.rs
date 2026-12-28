@@ -7,6 +7,7 @@
 //!
 //! Models are built at size 1.0 around the ground below the nose.
 
+mod bones;
 mod canvas;
 mod cheese;
 mod mouse;

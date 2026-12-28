@@ -1,9 +1,8 @@
-use super::mouse::{Model, lash};
+use super::mouse::Model;
 use super::wheel::HALF_WIDTH;
 use super::*;
 use crate::camera::project;
-use crate::pet::lash::STRIKE;
-use crate::pet::{Button, Event, Settings, TAIL_JOINTS};
+use crate::pet::{Button, Event, Settings, pratfall};
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -115,12 +114,12 @@ fn live_through_everything(way: Vec2, settings: Settings) {
     check("biting", 20, 0.0, &[Event::Press(Button::Left)]);
     check("carrying", 20, 3.0, &[]);
     check("dropping", 20, 0.0, &[Event::Release(Button::Left)]);
-    check("lashing", 42, 0.0, &[Event::Press(Button::Middle)]);
+    check("falling", 75, 0.0, &[Event::Press(Button::Middle)]);
     check("the wheel", 45, 0.0, &[Event::Scroll(1)]);
     check("the wheel turning round", 60, 0.0, &[Event::Scroll(-1)]);
     check(
-        "lashing in the wheel",
-        42,
+        "falling in the wheel",
+        75,
         0.0,
         &[Event::Press(Button::Middle)],
     );
@@ -470,61 +469,185 @@ fn it_casts_a_shadow_to_the_lower_right() {
     assert_eq!(shade(-8, 6), 0);
 }
 
+/// Clicks the wheel when the mouse has come to rest, heading that way, and calls
+/// `check` for every frame until it is at rest again.
+fn fall(settings: Settings, way: Vec2, scroll: i32, mut check: impl FnMut(&Pet, f32)) {
+    let mut pet = Pet::new(settings, Vec2::ZERO);
+    for i in 0..90 {
+        let turn = [Event::Scroll(scroll)];
+        let turns = scroll != 0 && i % 20 == 0;
+        let events = if turns { &turn[..] } else { &[] };
+        pet.update(FRAME, way * (i as f32).min(50.0) * 5.0, events);
+    }
+    for frame in 0..(pratfall::TIME * 60.0) as usize {
+        let press = [Event::Press(Button::Middle)];
+        let events = if frame == 0 { &press[..] } else { &[] };
+        pet.update(FRAME, way * 250.0, events);
+        check(&pet, (frame + 1) as f32 * FRAME.as_secs_f32());
+    }
+}
+
+/// The distance between two lines.
+fn gap(a: [Vec3; 2], b: [Vec3; 2]) -> f32 {
+    let along = |line: [Vec3; 2]| (0..=10).map(move |i| line[0].lerp(line[1], i as f32 / 10.0));
+    (along(a).flat_map(|p| along(b).map(move |q| p.distance(q)))).fold(f32::MAX, f32::min)
+}
+
+/// All builds, heading everywhere.
+fn everywhere() -> impl Iterator<Item = (Settings, Vec2)> {
+    builds().into_iter().flat_map(|settings| {
+        (0..12).map(move |i| (settings, Vec2::from_angle(i as f32 / 12.0 * TAU)))
+    })
+}
+
+/// The joints of the hind legs and of the forelegs.
+fn legs(pet: &Pet) -> [[[Vec3; 4]; 2]; 2] {
+    let pose = pet.pose();
+    let model = Model::new(pet, &pose);
+    [
+        [-1.0, 1.0].map(|side| model.hind_leg_at(&pose, side).0),
+        [-1.0, 1.0].map(|side| model.front_leg_at(&pose, side).0),
+    ]
+}
+
 #[test]
-fn a_lash_hits_the_hot_spot_with_the_tip_of_the_tail() {
-    let nose = Vec3::new(0.0, 0.0, 6.0);
-    let straight = |i: usize| Vec3::new(-40.0 - 3.8 * i as f32, 0.0, 1.0);
-    let bent = |i: usize| Vec3::new(-20.0 - 3.0 * i as f32, 25.0 + 2.0 * i as f32, 1.0);
-    for rest in [std::array::from_fn(straight), std::array::from_fn(bent)] {
-        for (out, arc) in [(Vec3::Z, 3.2), (Vec3::Y, 2.6)] {
-            let tip = |progress: f32| lash(rest, nose, out, arc, progress)[TAIL_JOINTS - 1];
-            assert!(tip(0.0).distance(rest[TAIL_JOINTS - 1]) < 0.01);
-            assert!(tip(STRIKE).distance(nose) < 0.01, "{}", tip(STRIKE));
-            assert!(tip(0.999).distance(rest[TAIL_JOINTS - 1]) < 0.1);
-            let halfway = tip(0.8 * STRIKE) - nose;
-            assert!(halfway.dot(out) > 5.0, "{halfway}");
+fn its_bones_keep_their_lengths_when_it_falls() {
+    for (settings, way) in everywhere() {
+        let mut usual = None;
+        fall(settings, way, 0, |pet, t| {
+            let model = Model::new(pet, &pet.pose());
+            let mut bones: Vec<[Vec3; 2]> = (legs(pet).iter().flatten())
+                .flat_map(|leg| leg.windows(2).map(|bone| [bone[0], bone[1]]))
+                .collect();
+            bones.extend(model.tail().windows(2).map(|link| [link[0], link[1]]));
+            let lengths: Vec<f32> = bones.iter().map(|[a, b]| a.distance(*b)).collect();
+            let usual = usual.get_or_insert(lengths.clone());
+            for (i, (now, usual)) in lengths.iter().zip(usual).enumerate() {
+                let off = (now / *usual - 1.0).abs();
+                assert!(
+                    off < 0.07,
+                    "bone {i} is {now}, not {usual}, after {t} s, {way}, {settings:?}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn its_feet_stand_still_before_it_leaps_and_when_it_gets_up() {
+    for (settings, way) in everywhere() {
+        let mut places = vec![];
+        fall(settings, way, 0, |pet, t| {
+            // The toes stay when it is on tiptoe.
+            let [hind, fore] = legs(pet).map(|legs| legs.map(|leg| leg[3]));
+            places.push((t, hind, fore, pet.pose().tail_side));
+        });
+        let (_, hind_at, fore_at, _) = places[places.len() - 1];
+        for (t, hind, fore, tail_side) in places {
+            for i in 0..2 {
+                // The feet on one side step over the tail.
+                let steps = (i == 1) == (tail_side < 0.0);
+                let up = if steps { 0.88..1.09 } else { 0.0..0.0 };
+                let still = t < 0.13 || t > 0.78 && !up.contains(&t);
+                let slid = hind[i].distance(hind_at[i]);
+                assert!(
+                    !still || slid < 0.5,
+                    "hind {slid}, {t} s, {way}, {settings:?}"
+                );
+                let still = t < 0.09 || t > if steps { 1.02 } else { 0.97 };
+                let slid = fore[i].distance(fore_at[i]);
+                assert!(
+                    !still || slid < 1.2,
+                    "fore {slid}, {t} s, {way}, {settings:?}"
+                );
+            }
         }
     }
 }
 
 #[test]
-fn it_does_not_hit_its_own_head_with_its_tail() {
-    let mut worst = (f32::MAX, String::new());
-    // `scroll` is 0 for a mouse that is not in the wheel.
-    let mut lash = |settings: Settings, heading: usize, scroll: i32| {
-        let way = Vec2::from_angle(heading as f32 / 12.0 * TAU);
-        let mut pet = Pet::new(settings, Vec2::ZERO);
-        for i in 0..90 {
-            let turn = [Event::Scroll(scroll)];
-            let events = if scroll != 0 && i % 20 == 0 {
-                &turn[..]
-            } else {
-                &[]
-            };
-            pet.update(FRAME, way * (i as f32).min(50.0) * 5.0, events);
-        }
-        for frame in 0..48 {
-            let press = [Event::Press(Button::Middle)];
-            let events = if frame == 0 { &press[..] } else { &[] };
-            pet.update(FRAME, way * 250.0, events);
-            let gap = Model::new(&pet, &pet.pose()).tail_to_head();
-            if gap < worst.0 {
-                let head = settings.head;
-                worst = (
-                    gap,
-                    format!("scroll {scroll}, head {head}, heading {heading}, frame {frame}"),
+fn it_leaps_and_sits_down_on_the_ground() {
+    for (settings, way) in everywhere() {
+        let bottom = |pet: &Pet| Model::new(pet, &pet.pose()).bottom();
+        let mut highest = 0.0_f32;
+        fall(settings, way, 0, |pet, t| {
+            let bottom = bottom(pet);
+            highest = highest.max(bottom);
+            assert!(
+                bottom > -2.2,
+                "it sinks to {bottom} after {t} s, {settings:?}"
+            );
+            if (0.32..0.65).contains(&t) {
+                assert!(
+                    bottom < 0.5,
+                    "it floats at {bottom} after {t} s, {settings:?}"
                 );
             }
-        }
-    };
-    for settings in builds() {
-        for heading in 0..12 {
-            lash(settings, heading, 0);
-        }
-        lash(settings, 0, 1);
-        lash(settings, 0, -1);
+        });
+        assert!((9.0..20.0).contains(&highest), "{highest}, {settings:?}");
     }
-    assert!(worst.0 > 5.0, "{worst:?}");
+}
+
+#[test]
+fn its_tail_comes_out_between_its_legs_and_points_at_the_hot_spot() {
+    for (settings, way) in everywhere() {
+        fall(settings, way, 0, |pet, t| {
+            if !(0.32..0.65).contains(&t) {
+                return;
+            }
+            let model = Model::new(pet, &pet.pose());
+            let [[left, right], _] = legs(pet);
+            let tail = model.tail();
+            // Seen from above, it passes the heels on the inside.
+            let aside = |at: Vec3| way.perp_dot(at.truncate());
+            let ahead = |at: Vec3| way.dot(at.truncate());
+            let heels = [left[2], right[2]];
+            for joint in tail.iter().filter(|at| ahead(**at) < ahead(heels[0]) + 3.0) {
+                let inside = aside(heels[0]) + 1.0..aside(heels[1]) - 1.0;
+                assert!(
+                    inside.contains(&aside(*joint)),
+                    "{joint}, {way}, {settings:?}"
+                );
+            }
+            let off = project(tail[tail.len() - 1]).distance(project(model.nose));
+            assert!(
+                off < 5.0,
+                "it is {off} off after {t} s, {way}, {settings:?}"
+            );
+        });
+    }
+}
+
+#[test]
+fn its_tail_does_not_go_through_its_feet() {
+    for (settings, way) in everywhere() {
+        fall(settings, way, 0, |pet, t| {
+            let model = Model::new(pet, &pet.pose());
+            let feet = legs(pet).into_iter().flatten().map(|leg| [leg[2], leg[3]]);
+            for (i, foot) in feet.enumerate() {
+                let links = model.tail().windows(2).map(|link| [link[0], link[1]]);
+                let gap = links.map(|link| gap(link, foot)).fold(f32::MAX, f32::min);
+                assert!(
+                    gap > 1.6,
+                    "{gap} from foot {i} after {t} s, {way}, {settings:?}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn it_is_back_in_its_place_after_the_fall() {
+    for (settings, way) in everywhere() {
+        let mut marks = vec![];
+        fall(settings, way, 0, |pet, _| marks.push(landmarks(pet)));
+        let (now, before) = (&marks[marks.len() - 1], &marks[0]);
+        for ((part, now), (_, before)) in now.iter().zip(before) {
+            let off = now.distance(*before);
+            // The tip of the tail is never quite still.
+            assert!(off < 1.5, "its {part} is {off} off, {way}, {settings:?}");
+        }
+    }
 }
 
 #[test]
