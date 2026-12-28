@@ -412,9 +412,12 @@ fn fastest_foreleg(settings: Settings, at: f32, speed: f32, events: &[Event]) ->
 fn its_forepaws_do_not_jump_to_its_face_and_back() {
     let click = [Event::Press(Button::Left), Event::Release(Button::Left)];
     for settings in builds() {
-        // Long enough to groom twice and to fall asleep.
-        let alone = fastest_foreleg(settings, 21.0, 0.0, &[]);
+        // Long enough to groom twice.
+        let alone = fastest_foreleg(settings, 16.9, 0.0, &[]);
         assert!(alone < 1.2, "{alone}, {settings:?}");
+        // It takes a few steps before it lies down.
+        let walking = fastest_foreleg(settings, 21.0, 0.0, &[]);
+        assert!(walking < 3.5, "{walking}, {settings:?}");
 
         // Whatever makes it stop is no faster than when it was not grooming.
         for (speed, events) in [(1.0, &[][..]), (0.0, &click)] {

@@ -634,3 +634,99 @@ fn no_foot_stays_behind_when_the_pointer_leaps() {
         }
     }
 }
+
+/// Where a part of it looks to be. Its nose need not be at the cursor.
+fn seen(pet: &Pet, place: Vec2) -> Vec2 {
+    place + pet.aside
+}
+
+#[test]
+fn it_goes_to_sleep_by_laying_its_head_to_its_flank() {
+    for (heading, head) in (0..16).flat_map(|i| [0.28, 0.32, 0.45].map(|head| (i, head))) {
+        let settings = Settings {
+            head,
+            sleep_after: Duration::from_secs(1),
+            ..Settings::default()
+        };
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        let way = Vec2::from_angle(heading as f32 * TAU / 16.0);
+        let mut cursor = Vec2::ZERO;
+        while pet.nap.is_none() {
+            // The last bit is to the side, which leaves the neck bent.
+            let still = pet.clock > 1.0;
+            let step = if pet.clock > 0.9 { way.perp() } else { way };
+            cursor += if still { Vec2::ZERO } else { step * 4.0 };
+            pet.update(FRAME, cursor, &[]);
+        }
+        let mut lain: Option<(Vec2, Vec2)> = None;
+        while let Some(nap) = pet.nap
+            && nap.time < nap::TIME
+        {
+            let (rump, nose) = (seen(&pet, pet.rump), seen(&pet, pet.nose));
+            let hips = (pet.back[LINKS - 2] - pet.rump).normalize();
+            pet.update(FRAME, cursor, &[]);
+            assert_eq!(pet.tip(), cursor);
+            assert_intact(&pet);
+            let step = seen(&pet, pet.rump) - rump;
+            if nap.time < nap::WALK {
+                // It walks ahead, never to the side or backwards.
+                let (ahead, aside) = (step.dot(hips), step.perp_dot(hips).abs());
+                assert!(ahead > -0.01, "{ahead}, {heading}, {head}");
+                assert!(aside < 0.12, "{aside}, {heading}, {head}");
+            } else {
+                assert!(step.length() < 0.01, "the rump moves by {step}");
+                lain.get_or_insert((nose, hips));
+            }
+        }
+        let (nose, hips) = lain.unwrap();
+        let far = nose.distance(seen(&pet, pet.nose));
+        assert!(far > 0.5 * pet.build.trunk, "the head only moves by {far}");
+        let after = (pet.back[LINKS - 2] - pet.rump).normalize();
+        assert!(hips.distance(after) < 0.01, "the hips turn");
+        assert!(pet.aside.length() < 0.01, "it sleeps {} away", pet.aside);
+        // The nose and the tip of the tail are on the same side of the body.
+        let face = hips.perp_dot(pet.nose - pet.rump);
+        let tail = hips.perp_dot(pet.tail[TAIL_JOINTS - 1] - pet.rump);
+        assert!(face * tail > 0.0, "{face}, {tail}, {heading}, {head}");
+    }
+}
+
+#[test]
+fn a_companion_lies_down_and_gets_up_on_the_spot() {
+    for role in [Role::Companion, Role::CheeseHunter] {
+        let mut pet = pet(role);
+        let mut cursor = Vec2::new(800.0, 600.0);
+        run(&mut pet, 19.5, cursor);
+        let rump = pet.rump;
+        run(&mut pet, 6.0, cursor);
+        assert!(rump.distance(seen(&pet, pet.rump)) < 0.01);
+        assert!(pet.aside.length() > 0.5 * pet.build.trunk);
+
+        // Something wakes it up without calling it anywhere.
+        let nose = seen(&pet, pet.nose);
+        pet.update(FRAME, cursor, &[Event::Press(Button::Right)]);
+        assert_eq!(pet.aside, Vec2::ZERO);
+        assert!(nose.distance(pet.nose) < 6.0, "{role:?}");
+        cursor.x += 300.0;
+        run(&mut pet, 2.0, cursor);
+        assert!(pet.tip().distance(cursor) < 100.0);
+        assert_intact(&pet);
+    }
+}
+
+#[test]
+fn it_finishes_grooming_before_it_looks_for_a_place_to_sleep() {
+    for tenths in 50..80 {
+        let settings = Settings {
+            sleep_after: Duration::from_millis(tenths * 100),
+            ..Settings::default()
+        };
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        while pet.nap.is_none() {
+            pet.update(FRAME, Vec2::ZERO, &[]);
+        }
+        assert_eq!(pet.groom, 0.0);
+        let late = pet.still_for - settings.sleep_after.as_secs_f32();
+        assert!(late < 1.0, "it falls asleep {late} s late");
+    }
+}
