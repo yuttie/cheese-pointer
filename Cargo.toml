@@ -3,6 +3,7 @@ name = "cheese-pointer"
 version = "0.1.0"
 edition = "2024"
 description = "Turns your mouse pointer into an actual mouse"
+license = "MIT"
 publish = false
 
 [dependencies]
