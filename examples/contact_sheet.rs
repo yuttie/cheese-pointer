@@ -15,7 +15,7 @@ const SCALE: f32 = 2.4;
 
 fn after(seconds: f32, path: impl Fn(f32) -> Vec2, events: &[(f32, Event)]) -> Pet {
     let settings = Settings {
-        sleep_after: Duration::from_secs(12),
+        sleep_after: Duration::from_secs(19),
         ..Settings::default()
     };
     let mut pet = Pet::new(settings, path(0.0));
@@ -58,7 +58,6 @@ fn main() {
     let out = std::env::args()
         .nth(1)
         .unwrap_or("contact_sheet.png".into());
-    let still = |_| Vec2::ZERO;
     let run = |degrees: f32| {
         let way = Vec2::from_angle(degrees / 360.0 * TAU);
         after(1.0, move |t| way * 420.0 * t, &[])
@@ -66,7 +65,11 @@ fn main() {
     let press = Event::Press(Button::Left);
     let scroll = [0.1, 0.4, 0.7, 1.0, 1.3, 1.6].map(|t| (t, Event::Scroll(1)));
     let moods = [
-        after(1.0, still, &[]),
+        after(
+            15.02,
+            |t| Vec2::new((-400.0 * t).max(-90.0), (200.0 * t).min(40.0)),
+            &[],
+        ),
         after(1.0, |t| Vec2::new(260.0 * t, 110.0 * t), &[(0.2, press)]),
         after(1.9, |t| Vec2::new((400.0 * t).min(40.0), 0.0), &scroll),
         after(
@@ -75,7 +78,7 @@ fn main() {
             &[],
         ),
         after(
-            18.0,
+            25.0,
             |t| Vec2::new((-400.0 * t).max(-90.0), (200.0 * t).min(40.0)),
             &[],
         ),
@@ -95,7 +98,7 @@ fn main() {
             &[(0.55, Event::Press(Button::Middle))],
         ),
         after(1.0, |t| Vec2::new(-2400.0 * t, 900.0 * t), &[]),
-        after(17.7, |t| Vec2::X * if t > 17.6 { 4.0 } else { 0.0 }, &[]),
+        after(24.7, |t| Vec2::X * if t > 24.6 { 4.0 } else { 0.0 }, &[]),
     ];
     let headings = [
         0.0, 35.0, 90.0, 145.0, 180.0, 215.0, 250.0, 270.0, 290.0, 325.0,

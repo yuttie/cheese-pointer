@@ -12,7 +12,9 @@ use super::sculpt::{Ball, Corner, Flesh, Rgb, Sculpt, Tint, mix};
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project, seen_at};
 use crate::pet::pratfall::{self, LANDED, Posture, SEATED, tail_swing};
-use crate::pet::{Build, HIPS, POKE, POKED, Pet, Pose, Spine, TAIL_JOINTS, gallop, smooth};
+use crate::pet::{
+    Build, HIPS, POKE, POKED, Pet, Pose, Spine, TAIL_JOINTS, gallop, rear, smooth, wash,
+};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
@@ -167,6 +169,7 @@ fn bend(build: &Build, posture: &Posture, pose: &Pose, later: f32) -> Back<{ TRU
     // How high the hips have to be for nothing to be below the ground.
     let sitting = from.y - seat(build, &back).y;
     let height = hip.y + (sitting - hip.y) * posture.seated + posture.lift * build.girth;
+    let height = height + (sitting - height).max(0.0) * posture.clear;
     back.shift(Vec2::new(hip.x + posture.shift * build.girth, height) + moved - from);
     back
 }
@@ -201,6 +204,8 @@ pub struct Model {
     pitch: f32,
     /// Biting makes the head swell. It must not move the nose, though.
     swell: f32,
+    /// How its nose twitches, from -1 to 1.
+    sniff: f32,
     poke: Poke,
     /// How far a poke has moved the neck.
     lean: Vec3,
@@ -215,6 +220,14 @@ pub struct Model {
     /// How far the ground is below its usual place. Raising the mouse would move the
     /// nose off the cursor.
     hop: f32,
+}
+
+/// How the toes of a foot are held: which way they point and which way the back of the
+/// foot looks, and how far it is off the ground, from 0 to 1.
+pub struct Toes {
+    ahead: Vec3,
+    back: Vec3,
+    pub lifted: f32,
 }
 
 /// The colours of the coat as the sculpture needs them.
@@ -310,7 +323,9 @@ impl Model {
         };
         // How far it looks up the screen.
         let away = (-head.forward.y).max(0.0);
-        let posture = pratfall::posture(pose.pratfall);
+        let fall = pratfall::posture(pose.pratfall);
+        let stands = rear::posture(fall, pose.stand, pose.stood_for);
+        let posture = wash::posture(stands, pose.groom, pose.groomed_for);
         let mut model = Self {
             nose: Vec3::ZERO,
             build,
@@ -331,9 +346,19 @@ impl Model {
             // just enough to keep the nose in sight.
             pitch: 0.14 * (1.0 - pose.curl * (1.0 - away)) + 0.25 * away,
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.jolt,
+            sniff: rear::sniff(pose.stand, pose.stood_for),
         };
         model.nose = model.on_head(NOSE) - pose.aside.extend(0.0);
         model.posture = posture;
+        // Its head turns around the neck.
+        let length = NOSE.x * model.head_scale;
+        let look =
+            rear::look(pose.stand, pose.stood_for) + wash::look(pose.groom, pose.groomed_for);
+        let turned = Vec2::from_angle(look).rotate(forward);
+        model.head = Facing {
+            at: (turned - forward) * length,
+            forward: turned,
+        };
         let neck = model.on_head(Vec3::ZERO);
         model.poke = Poke::at(pose.poke, pose.poke_before);
         // Lowering the head would hide the nose behind it then.
@@ -399,7 +424,7 @@ impl Model {
                 at.with_z(at.z.max(LYING) - self.hop)
             })
         };
-        if pose.pratfall >= 1.0 {
+        if pose.pratfall >= 1.0 && pose.stand + pose.groom == 0.0 {
             return if pose.gallop > 0.0 { waving() } else { rest };
         }
         let swung = |along: f32| tail_swing(pose.pratfall, along);
@@ -605,12 +630,15 @@ impl Model {
         let part = |(at, r): (Vec3, f32), color| {
             ball(self.on_head(at), r * self.swell * self.head_scale, color)
         };
-        let skull = SKULL.map(|piece| part(piece, palette.fur));
+        // Its muzzle twitches, and its nose even more so.
+        let twitch = |ahead: f32| Vec3::Z * 0.7 * self.sniff * smooth((ahead - 8.0) / 5.0);
+        let skull = SKULL.map(|(at, r)| part((at + twitch(at.x), r), palette.fur));
         sculpt.smooth_limb(&skull, palette.fur_flesh(1.5));
         let mirror = |p: Vec3, side: f32| Vec3::new(p.x, p.y * side, p.z);
         let chubby = 1.0 + 0.3 * self.build.fat;
         for side in [-1.0, 1.0] {
-            let jaw = JAW.map(|(at, r)| part((mirror(at, side), r * chubby), palette.fur));
+            let jaw =
+                JAW.map(|(at, r)| part((mirror(at, side) + twitch(at.x), r * chubby), palette.fur));
             sculpt.limb(&jaw, palette.fur_flesh(1.5));
             let pad = part((mirror(JAW[1].0, side), JAW[1].1 + 0.9), palette.belly);
             sculpt.tint(Tint {
@@ -647,7 +675,8 @@ impl Model {
                 });
             }
         }
-        let nose = part((NOSE - Vec3::X * 1.0, 1.3), palette.flesh);
+        let at = NOSE - Vec3::X * 1.0 + 1.5 * twitch(NOSE.x);
+        let nose = part((at, 1.3 + 0.12 * self.sniff), palette.flesh);
         let bare = Flesh {
             contour: None,
             ..palette.skin_flesh()
@@ -667,7 +696,7 @@ impl Model {
         if pose.eyes_shut {
             let outward = self.head_direction(Vec3::new(0.0, at.y.signum(), 0.35).normalize());
             let along = self.head_direction(Vec3::X);
-            let up = Vec3::Z;
+            let up = self.head_direction(Vec3::Z);
             let lid = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|x: f32| {
                 let down = 0.55 * (1.0 - x * x);
                 let at = center + (along * x * 1.35 - up * down) * r + outward * r * 0.85;
@@ -703,6 +732,7 @@ impl Model {
         let twitch = 0.12 * (pose.clock * 1.3 + side).sin().powi(9);
         // Ears fold back when running fast and when asleep.
         let fold = pose.ears_back.max(0.5 * pose.curl) - 0.3 * pose.jolt + twitch;
+        let fold = fold + wash::fold(pose.groom, pose.groomed_for);
         // When its back is turned, it lays them along its neck. Otherwise the
         // viewer would look right down the nearer one, as into an open mouth.
         let away = (-2.0 * self.head.forward.y).clamp(0.0, 1.0);
@@ -813,9 +843,9 @@ impl Model {
         sculpt.smooth_limb(&rim, flesh);
     }
 
-    /// Where the shoulder, the elbow, the wrist and the palm of a foreleg are, and
-    /// which way its toes point.
-    pub fn front_leg_at(&self, pose: &Pose, side: f32) -> ([Vec3; 4], Vec3) {
+    /// Where the shoulder, the elbow, the wrist and the palm of a foreleg are, and how
+    /// its toes are held.
+    pub fn front_leg_at(&self, pose: &Pose, side: f32) -> ([Vec3; 4], Toes) {
         let girth = self.build.girth;
         // Fat spreads the legs.
         let apart = side * girth * (1.0 + 0.55 * self.build.fat);
@@ -844,7 +874,7 @@ impl Model {
         let level = self.head.direction(1.0, side * 0.12).extend(0.0);
         let posed = self.posture.posed;
         let mut joints = [shoulder, elbow, wrist, palm];
-        let mut ahead = level;
+        let (mut ahead, mut off_face) = (level, Vec3::Z);
         if pose.gallop > 0.0 {
             let foot = &pose.feet[if side > 0.0 { 2 } else { 3 }];
             let facing = self.facing(2.6 * girth / self.build.trunk);
@@ -880,32 +910,76 @@ impl Model {
             ahead = ahead.lerp(direction, posed * foot.freed);
         }
 
-        // Grooming, it rubs its face.
-        let rub = 1.1 * (pose.clock * 15.0 + side).sin();
-        let raised_wrist = self.on_head(Vec3::new(6.0, side * 4.0, -5.6));
-        let raised_palm = self.on_head(Vec3::new(9.8 + rub, side * 2.8, -4.0 + 0.6 * rub));
-        // The elbow keeps to the outside and below, or the arm would get longer.
-        let bent = self.at(chest, 1.2 * apart, -1.4 * girth) - self.at(chest, 0.0, 0.0);
-        let raised_elbow = shoulder.midpoint(raised_wrist) + bent;
-        let raised_ahead = self.head_direction(Vec3::new(0.7, -side * 0.35, 0.6));
-        let [shoulder, elbow, wrist, palm] = joints;
-        let joints = [
-            shoulder,
-            elbow.lerp(raised_elbow, pose.groom),
-            wrist.lerp(raised_wrist, pose.groom),
-            palm.lerp(raised_palm, pose.groom),
-        ];
+        if pose.groom > 0.0 {
+            // It washes its face.
+            let palm = joints[3].lerp(self.washed(pose, side), pose.groom);
+            // The hand goes on where the forearm ends, but lies flat on the face.
+            let away = self.away_from_face(pose, side);
+            let along =
+                (palm - shoulder).normalize_or(ahead) + self.head_direction(Vec3::Y * -0.4 * side);
+            let fingers = along.reject_from(away).normalize_or(ahead);
+            let hand = (joints[3] - joints[2]).normalize_or(ahead);
+            let hand = hand.lerp(fingers, pose.groom).normalize_or(ahead);
+            let [upper, lower, last] = FORELEG.map(|length| length * girth);
+            let way = palm - hand * last - shoulder;
+            // The shoulder blade glides over the ribs, as far as the size of the head
+            // calls for.
+            let glide = way.length() - 0.97 * (upper + lower);
+            let glide = glide.clamp(0.0, 0.55 * self.build.head);
+            let from = shoulder + way.normalize_or(Vec3::Z) * glide;
+            // The elbow points down and outwards.
+            let below = self.head.direction(-0.4, side).extend(-1.0);
+            let usual = joints[1] - shoulder.midpoint(joints[2]);
+            let bend = usual.lerp(below, pose.groom);
+            let [elbow, wrist] = reach(from, palm - hand * last, (upper, lower), bend);
+            let washes = smooth(pose.groom / 0.15);
+            let leg = [from, elbow, wrist, wrist + hand * last];
+            for (joint, to) in joints.iter_mut().zip(leg) {
+                *joint = joint.lerp(to, washes);
+            }
+            ahead = ahead.lerp(fingers, pose.groom);
+            off_face = away;
+        }
+        let ahead = ahead.normalize_or(level);
+        let back = ahead.cross(self.head.direction(0.0, 1.0).extend(0.0));
+        let back = back.lerp(off_face, pose.groom);
+        let lifted = self.lifted(joints[3], 1.2).max(pose.curl);
         (
             joints,
-            ahead.lerp(raised_ahead, pose.groom).normalize_or(ahead),
+            Toes {
+                ahead,
+                back,
+                lifted,
+            },
         )
+    }
+
+    /// From 0 to 1, how far a foot is off the ground, where it would be `up`.
+    fn lifted(&self, foot: Vec3, up: f32) -> f32 {
+        let girth = self.build.girth;
+        smooth((foot.z + self.hop - up * girth) / (1.5 * girth))
+    }
+
+    /// Which way the face looks where the palm is that washes it.
+    fn away_from_face(&self, pose: &Pose, side: f32) -> Vec3 {
+        let at = wash::paw(pose.groomed_for, side);
+        // The middle of the skull goes from the neck down to the muzzle.
+        let ahead = at.x.clamp(0.0, 12.0);
+        let away = Vec3::new(0.0, at.y * side, at.z + ahead / 6.0);
+        self.head_direction(away.normalize_or(Vec3::Z))
+    }
+
+    /// Where the palm is that washes the face.
+    pub fn washed(&self, pose: &Pose, side: f32) -> Vec3 {
+        let at = wash::paw(pose.groomed_for, side);
+        self.on_head(Vec3::new(at.x, at.y * side, at.z))
     }
 
     fn front_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
         let girth = self.build.girth;
         // Fat thickens the legs where they join the trunk.
         let thick = girth * (1.0 + 0.6 * self.build.fat);
-        let ([shoulder, elbow, wrist, palm], ahead) = self.front_leg_at(pose, side);
+        let ([shoulder, elbow, wrist, palm], toes) = self.front_leg_at(pose, side);
         let arm = [
             ball(shoulder, 3.0 * thick, palette.fur),
             ball(elbow, 2.1 * thick, palette.fur),
@@ -914,12 +988,12 @@ impl Model {
         sculpt.limb(&arm, palette.fur_flesh(1.6));
         sculpt.limb(
             &[
-                ball(wrist, 1.0 * girth, palette.skin),
-                ball(palm, 1.3 * girth, palette.skin),
+                ball(wrist, 0.95 * girth, palette.skin),
+                ball(palm, 1.1 * girth, palette.skin),
             ],
             palette.skin_flesh(),
         );
-        self.toes(sculpt, palette, palm, ahead, 4, 1.4);
+        self.toes(sculpt, palette, palm, &toes, &[1.6, 1.95, 1.9, 1.5]);
     }
 
     /// Where a point of the trunk is ahead of the nose, to the side and up, as if
@@ -951,9 +1025,9 @@ impl Model {
         [from, middle, ankle, ankle + foot * last].map(|at| self.stand(-at.x, at.y, at.z))
     }
 
-    /// Where the hip, the knee, the heel and the sole of a hind leg are, and which
-    /// way its toes point.
-    pub fn hind_leg_at(&self, pose: &Pose, side: f32) -> ([Vec3; 4], Vec3) {
+    /// Where the hip, the knee, the heel and the sole of a hind leg are, and how its toes
+    /// are held.
+    pub fn hind_leg_at(&self, pose: &Pose, side: f32) -> ([Vec3; 4], Toes) {
         let girth = self.build.girth;
         let apart = side * girth * (1.0 + 0.55 * self.build.fat);
         let step = pose.gait.hind_foot(side > 0.0);
@@ -1011,13 +1085,23 @@ impl Model {
             let direction = hips_face.direction(foot.x, foot.y).extend(foot.z);
             ahead = ahead.lerp(direction, posed);
         }
-        (joints, ahead.normalize_or(Vec3::X))
+        let ahead = ahead.normalize_or(Vec3::X);
+        let back = ahead.cross(hips_face.direction(0.0, 1.0).extend(0.0));
+        let lifted = self.lifted(joints[3], 1.1);
+        (
+            joints,
+            Toes {
+                ahead,
+                back,
+                lifted,
+            },
+        )
     }
 
     fn hind_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
         let girth = self.build.girth;
         let thick = girth * (1.0 + 0.6 * self.build.fat);
-        let ([hip, knee, heel, sole], ahead) = self.hind_leg_at(pose, side);
+        let ([hip, knee, heel, sole], toes) = self.hind_leg_at(pose, side);
         let thigh = [
             ball(hip, 5.0 * thick, palette.fur),
             ball(knee, 3.3 * thick, palette.fur),
@@ -1030,34 +1114,44 @@ impl Model {
         sculpt.limb(&shank, palette.fur_flesh(1.6));
         sculpt.limb(
             &[
-                ball(heel, 1.1 * girth, palette.skin),
-                ball(sole, 1.35 * girth, palette.skin),
+                ball(heel, 1.05 * girth, palette.skin),
+                ball(sole, 1.25 * girth, palette.skin),
             ],
             palette.skin_flesh(),
         );
-        self.toes(sculpt, palette, sole, ahead, 5, 1.5);
+        self.toes(sculpt, palette, sole, &toes, &[1.4, 1.9, 2.0, 1.9, 1.3]);
     }
 
+    /// Toes of the given lengths. They lie side by side and spread only a little when the
+    /// foot is on the ground. In the air, they close and bend.
     fn toes(
         &self,
         sculpt: &mut Sculpt,
         palette: &Palette,
-        palm: Vec3,
-        ahead: Vec3,
-        count: usize,
-        length: f32,
+        ball_of_foot: Vec3,
+        foot: &Toes,
+        lengths: &[f32],
     ) {
+        /// How far apart the middles of two toes are where they begin.
+        const APART: f32 = 0.52;
         let girth = self.build.girth;
-        let across = Vec3::Z.cross(ahead).normalize_or(Vec3::X);
-        for i in 0..count {
-            let spread = 2.0 * i as f32 / (count - 1) as f32 - 1.0;
-            let way = (ahead + across * 0.6 * spread).normalize();
-            let from = palm + across * 0.8 * girth * spread;
-            let tip = palm + (across * 0.7 * spread + way * (0.6 + length)) * girth;
+        let across = foot.back.cross(foot.ahead).normalize_or(Vec3::X);
+        let up = foot.ahead.cross(across);
+        let on_ground = 1.0 - foot.lifted;
+        let (sin, cos) = (0.15 + 0.6 * foot.lifted).sin_cos();
+        for (i, length) in lengths.iter().enumerate() {
+            let middle = (lengths.len() - 1) as f32 / 2.0;
+            let aside = i as f32 - middle;
+            let spread = 0.2 * on_ground * aside / middle;
+            let way = (foot.ahead + across * spread).normalize();
+            let root = ball_of_foot + (across * APART * aside + way * 0.5) * girth;
+            let knuckle = root + way * 0.5 * length * girth;
+            let tip = knuckle + (way * cos - up * sin) * 0.5 * length * girth;
             sculpt.limb(
                 &[
-                    ball(from, 0.6 * girth, palette.skin),
-                    ball(tip, 0.5 * girth, palette.skin),
+                    ball(root, 0.44 * girth, palette.skin),
+                    ball(knuckle, 0.42 * girth, palette.skin),
+                    ball(tip, 0.32 * girth, palette.skin),
                 ],
                 palette.skin_flesh(),
             );
@@ -1081,7 +1175,7 @@ impl Model {
     }
 
     fn whiskers(&self, canvas: &mut Canvas, coat: &Coat, pose: &Pose, near: bool) {
-        let sniff = 0.5 * (pose.clock * 11.0).sin() * (1.0 - pose.curl);
+        let sniff = 0.5 * (pose.clock * 11.0).sin() * (1.0 - pose.curl) + 2.2 * self.sniff;
         for side in [-1.0, 1.0] {
             // They are hidden behind the head at their roots or in front of it.
             let outward = self.head_direction(Vec3::new(0.5, side * 0.8, -0.2));

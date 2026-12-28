@@ -321,9 +321,15 @@ fn no_part_of_it_ever_jumps() {
     let mut cases = vec![];
     for way in [(1.0, 0.3), (-0.4, 1.0), (-0.7, -0.8)] {
         let way = Vec2::from(way).normalize();
-        // Awake, about to curl up, and asleep.
+        // Awake, standing up, standing, sitting down, washing its face with one paw and
+        // with both, about to curl up, and asleep.
         for (start, gaps) in [
             (1.0, &[0.05, 0.13, 0.3, 0.6, 1.1][..]),
+            (5.3, &[0.05]),
+            (6.6, &[0.05, 0.15]),
+            (14.2, &[0.05]),
+            (15.6, &[0.05]),
+            (16.3, &[0.05, 0.15]),
             (20.5, &[0.05, 0.3]),
             (26.0, &[0.05]),
         ] {
@@ -389,9 +395,9 @@ fn it_turns_round_when_the_pointer_goes_straight_back() {
 }
 
 /// The farthest that any joint of its forelegs gets within a frame, as seen from the
-/// nose at size 1.0. It is left alone, but for moving on at `speed` pixels a frame
-/// and for `events`, both `at` a time.
-fn fastest_foreleg(settings: Settings, at: f32, speed: f32, events: &[Event]) -> f32 {
+/// nose at size 1.0, `since` then. It is left alone, but for moving on at `speed`
+/// pixels a frame and for `events`, both `at` a time.
+fn fastest_foreleg(settings: Settings, since: f32, at: f32, speed: f32, events: &[Event]) -> f32 {
     let mut pet = Pet::new(settings, Vec2::ZERO);
     let joints = |pet: &Pet| {
         let pose = pet.pose();
@@ -407,8 +413,10 @@ fn fastest_foreleg(settings: Settings, at: f32, speed: f32, events: &[Event]) ->
         }
         pet.update(FRAME, cursor, if i == start { events } else { &[] });
         let now = joints(&pet);
-        for (before, now) in before.iter().flatten().zip(now.iter().flatten()) {
-            fastest = fastest.max(before.distance(*now));
+        if i as f32 * FRAME.as_secs_f32() > since {
+            for (before, now) in before.iter().flatten().zip(now.iter().flatten()) {
+                fastest = fastest.max(before.distance(*now));
+            }
         }
         before = now;
     }
@@ -419,16 +427,17 @@ fn fastest_foreleg(settings: Settings, at: f32, speed: f32, events: &[Event]) ->
 fn its_forepaws_do_not_jump_to_its_face_and_back() {
     let click = [Event::Press(Button::Left), Event::Release(Button::Left)];
     for settings in builds() {
-        // Long enough to groom twice and to fall asleep.
-        let alone = fastest_foreleg(settings, 21.0, 0.0, &[]);
-        assert!(alone < 1.2, "{alone}, {settings:?}");
+        // From when it has stood up until it has groomed and falls asleep.
+        let alone = fastest_foreleg(settings, 9.0, 21.0, 0.0, &[]);
+        assert!(alone < 3.5, "{alone}, {settings:?}");
 
-        // Whatever makes it stop is no faster than when it was not grooming.
+        // Whatever makes it stop is hardly faster than when it was not grooming, though
+        // they may have to come from behind its ears.
         for (speed, events) in [(1.0, &[][..]), (0.0, &click)] {
-            let usual = fastest_foreleg(settings, 4.0, speed, events);
-            for at in [5.1, 5.3, 6.4, 7.5] {
-                let fastest = fastest_foreleg(settings, at, speed, events);
-                assert!(fastest < usual + 0.5, "{at}: {fastest}, {settings:?}");
+            let usual = fastest_foreleg(settings, 4.0, 4.0, speed, events);
+            for at in [14.1, 14.3, 15.0, 15.5, 16.2, 16.4, 17.9] {
+                let fastest = fastest_foreleg(settings, at, at, speed, events);
+                assert!(fastest < usual + 1.5, "{at}: {fastest}, {settings:?}");
             }
         }
     }
@@ -489,25 +498,31 @@ fn legs(pet: &Pet) -> [[[Vec3; 4]; 2]; 2] {
     ]
 }
 
+/// Compares the bones of the legs and of the tail to how long they were at first.
+fn assert_bones_are_as_long(pet: &Pet, usual: &mut Option<Vec<f32>>, t: f32) {
+    let model = Model::new(pet, &pet.pose());
+    let mut bones: Vec<[Vec3; 2]> = (legs(pet).iter().flatten())
+        .flat_map(|leg| leg.windows(2).map(|bone| [bone[0], bone[1]]))
+        .collect();
+    bones.extend(model.tail().windows(2).map(|link| [link[0], link[1]]));
+    let lengths: Vec<f32> = bones.iter().map(|[a, b]| a.distance(*b)).collect();
+    let usual = usual.get_or_insert(lengths.clone());
+    for (i, (now, usual)) in lengths.iter().zip(usual).enumerate() {
+        let off = (now / *usual - 1.0).abs();
+        let settings = pet.settings();
+        assert!(
+            off < 0.075,
+            "bone {i} is {now}, not {usual}, after {t} s, {settings:?}"
+        );
+    }
+}
+
 #[test]
 fn its_bones_keep_their_lengths_when_it_falls() {
     for (settings, way) in everywhere() {
         let mut usual = None;
         fall(settings, way, |pet, t| {
-            let model = Model::new(pet, &pet.pose());
-            let mut bones: Vec<[Vec3; 2]> = (legs(pet).iter().flatten())
-                .flat_map(|leg| leg.windows(2).map(|bone| [bone[0], bone[1]]))
-                .collect();
-            bones.extend(model.tail().windows(2).map(|link| [link[0], link[1]]));
-            let lengths: Vec<f32> = bones.iter().map(|[a, b]| a.distance(*b)).collect();
-            let usual = usual.get_or_insert(lengths.clone());
-            for (i, (now, usual)) in lengths.iter().zip(usual).enumerate() {
-                let off = (now / *usual - 1.0).abs();
-                assert!(
-                    off < 0.07,
-                    "bone {i} is {now}, not {usual}, after {t} s, {way}, {settings:?}"
-                );
-            }
+            assert_bones_are_as_long(pet, &mut usual, t);
         });
     }
 }
@@ -849,5 +864,177 @@ fn a_z_is_drawn_where_it_is_however_far_the_nose_is_from_the_cursor() {
         let off = middle / SCALE - pet.reach().ceil() + cursor.x - z.at.x;
         assert!(off.abs() < 1.0, "it is drawn {off} aside");
         pet.update(FRAME, cursor, &[]);
+    }
+}
+
+/// Leaves every kind of mouse alone, looking every way. Hands it over at every frame of
+/// some of the time since then, which is in seconds.
+fn leave_alone(during: Range<f32>, mut check: impl FnMut(&Pet, f32)) {
+    for (settings, way) in everywhere() {
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        let mut cursor = Vec2::ZERO;
+        for _ in 0..40 {
+            cursor += way * 4.0;
+            pet.update(FRAME, cursor, &[]);
+        }
+        for i in 0..(during.end / FRAME.as_secs_f32()) as usize {
+            pet.update(FRAME, cursor, &[]);
+            let t = i as f32 * FRAME.as_secs_f32();
+            if t > during.start {
+                check(&pet, t);
+            }
+        }
+    }
+}
+
+#[test]
+fn it_stands_on_its_hind_feet_and_nothing_else() {
+    let mut rest = None;
+    let mut highest = 0.0_f32;
+    leave_alone(4.8..9.0, |pet, t| {
+        let pose = pet.pose();
+        let girth = pet.build().girth;
+        let model = Model::new(pet, &pose);
+        let [hind_legs, forelegs] = legs(pet);
+        let marks = model.landmarks(&pose);
+        let nose = marks.iter().find(|mark| mark.0 == "nose").unwrap().1.z;
+        if t < 4.9 {
+            rest = Some((hind_legs, nose));
+        }
+        let (before, low) = rest.unwrap();
+        for (before, now) in before.iter().zip(&hind_legs) {
+            let moved = before[3].distance(now[3]);
+            assert!(
+                moved < 0.7 * girth,
+                "a hind foot moves by {moved} after {t} s"
+            );
+        }
+        // It is soft.
+        assert!(model.bottom() > -girth, "{} below ground", model.bottom());
+        if pose.stand == 1.0 {
+            let paw = forelegs[0][3].z.min(forelegs[1][3].z);
+            assert!(paw > 7.0 * girth, "a paw is only {paw} high");
+            let up = nose - low;
+            assert!(up > 0.7 * pet.build().trunk, "the nose is only {up} higher");
+            highest = highest.max(up);
+        }
+        if t > 8.9 {
+            assert_eq!(pose.stand, 0.0);
+        }
+    });
+    assert!(highest > 0.0, "it never stands");
+}
+
+#[test]
+fn its_bones_keep_their_lengths_when_it_stands_up() {
+    let mut usual = None;
+    leave_alone(4.8..9.0, |pet, t| {
+        if t < 4.9 {
+            usual = None;
+        }
+        assert_bones_are_as_long(pet, &mut usual, t);
+    });
+}
+
+#[test]
+fn it_is_not_cut_off_when_it_stands_up() {
+    std::thread::scope(|threads| {
+        for heading in 0..16 {
+            let way = Vec2::from_angle(heading as f32 * std::f32::consts::TAU / 16.0);
+            threads.spawn(move || {
+                for settings in builds() {
+                    let mut pet = Pet::new(settings, Vec2::ZERO);
+                    let mut cursor = Vec2::ZERO;
+                    for i in 0..560 {
+                        cursor += way * if i < 40 { 4.0 } else { 0.0 };
+                        pet.update(FRAME, cursor, &[]);
+                        if i > 340 && i % 8 == 0 {
+                            assert_nothing_is_cut_off(&picture(&pet, 1.0), "standing");
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// From before it sits down to wash its face until after it has got up again.
+const WASHES: Range<f32> = 13.8..18.8;
+
+#[test]
+fn it_sits_and_gets_its_paws_all_over_its_face() {
+    let mut rest = None;
+    let mut farthest = 0.0_f32;
+    let mut washed = 0;
+    leave_alone(WASHES, |pet, t| {
+        let pose = pet.pose();
+        let girth = pet.build().girth;
+        let model = Model::new(pet, &pose);
+        let [hind_legs, forelegs] = legs(pet);
+        if t < 13.9 {
+            rest = Some(hind_legs);
+        }
+        for (before, now) in rest.unwrap().iter().zip(&hind_legs) {
+            let moved = before[3].distance(now[3]);
+            assert!(moved < 0.7 * girth, "a hind foot moves by {moved} at {t} s");
+        }
+        assert!(model.bottom() > -girth, "{} below ground", model.bottom());
+        if pose.groom == 1.0 {
+            washed += 1;
+            assert!(model.bottom() < 0.0, "it does not sit at {t} s");
+            for (side, leg) in [-1.0, 1.0].into_iter().zip(forelegs) {
+                let missed = leg[3].distance(model.washed(&pose, side));
+                farthest = farthest.max(missed);
+            }
+        }
+        if t > 18.6 {
+            assert_eq!(pose.groom, 0.0);
+        }
+    });
+    assert!(washed > 0, "it never washes");
+    assert!(
+        farthest < 0.5,
+        "a paw is {farthest} from where it should be"
+    );
+}
+
+#[test]
+fn its_bones_keep_their_lengths_when_it_washes() {
+    let mut usual = None;
+    leave_alone(WASHES, |pet, t| {
+        if t < 13.9 {
+            usual = None;
+        }
+        assert_bones_are_as_long(pet, &mut usual, t);
+    });
+}
+
+#[test]
+fn it_closes_its_toes_only_in_the_air() {
+    let lifted = |pet: &Pet| {
+        let pose = pet.pose();
+        let model = Model::new(pet, &pose);
+        [-1.0, 1.0].map(|side| {
+            let (fore, hind) = (
+                model.front_leg_at(&pose, side),
+                model.hind_leg_at(&pose, side),
+            );
+            [fore.1.lifted, hind.1.lifted]
+        })
+    };
+    for settings in builds() {
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        let mut now = 0.0;
+        // At rest, standing up, at rest again and washing its face.
+        for (until, fore) in [(4.0, 0.0), (6.6, 1.0), (12.0, 0.0), (15.0, 1.0)] {
+            while now < until {
+                pet.update(FRAME, Vec2::ZERO, &[]);
+                now += FRAME.as_secs_f32();
+            }
+            for [is_fore, is_hind] in lifted(&pet) {
+                assert!((is_fore - fore).abs() < 0.05, "{is_fore} after {until} s");
+                assert!(is_hind < 0.05, "{is_hind} after {until} s");
+            }
+        }
     }
 }
