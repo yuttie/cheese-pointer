@@ -17,7 +17,7 @@
 //!   change how many strides it takes, but its feet are on the ground for longer. It
 //!   turns by up to 53 degrees per stride while the back is bent, which is when the
 //!   forefeet are about to leave the ground and the hind feet have just landed.
-//!   That was in turns by 90 degrees. This mouse has to turn right round and gets to 78.
+//!   That was in turns by 90 degrees. This mouse has to turn right round and gets to 83.
 //!
 //! Lengths are in logical pixels at size 1.0.
 
@@ -27,11 +27,11 @@ use glam::Vec2;
 use std::f32::consts::{PI, TAU};
 
 /// How fast it runs, in lengths of its trunk per second. For a real mouse that is
-/// 80 cm/s.
-pub(crate) const SPEED: f32 = 13.6;
-/// How many strides it takes per second. Mice take 8.5 +- 1.1 in a gallop. More of them
-/// would be hard to see.
-pub(crate) const STRIDES: f32 = 7.0;
+/// 51 cm/s. With the strides below, each is as long as those of a mouse at 80 cm/s.
+pub(crate) const SPEED: f32 = 8.7;
+/// How many strides it takes per second. Mice take 8.5 +- 1.1 in a gallop, but on a
+/// screen, that looks hectic. This is a gallop in slow motion.
+pub(crate) const STRIDES: f32 = 4.5;
 /// The share of a stride in which a foot is on the ground. That is from 35 % if both
 /// feet of a pair land together to 43 % if they do so one after the other.
 const GROUNDED: f32 = 0.35;

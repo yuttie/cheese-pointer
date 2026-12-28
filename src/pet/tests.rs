@@ -298,10 +298,11 @@ fn scrolling_makes_it_run_on_the_spot_for_a_while() {
     let here = Vec2::new(500.0, 500.0);
     pet.update(FRAME, here, &[Event::Scroll(1)]);
     // Hyprland reports scrolling every 0.3 s at most.
-    for i in 0..4 {
+    for i in 0..6 {
         for _ in 0..18 {
             pet.update(FRAME, here, &[]);
-            assert!(i < 2 || pet.run > gallop::SPEED * 0.9, "{}", pet.run);
+            // It has to turn round first.
+            assert!(i < 4 || pet.run > gallop::SPEED * 0.9, "{}", pet.run);
             assert_eq!(pet.tip(), here);
             assert_eq!(pet.frame_budget(), None);
             assert_intact(&pet);
@@ -326,7 +327,7 @@ fn it_runs_to_where_the_user_scrolls() {
         }
         // Down, up, and down again, without a rest.
         for way in [1, -1, 1] {
-            for time in [0.3, 0.2] {
+            for time in [0.3, 0.3, 0.2] {
                 pet.update(FRAME, here, &[Event::Scroll(way)]);
                 run(&mut pet, time, here);
             }
@@ -415,10 +416,10 @@ fn its_head_turns_round_first_and_its_rump_last() {
     });
     assert!(round.is_sorted(), "{round:?}");
     // About three strides.
-    assert!((0.25..0.45).contains(&round[2]), "{round:?}");
+    assert!((0.4..0.7).contains(&round[2]), "{round:?}");
     // It cannot turn within its own length without leaving the cursor.
     assert!(farthest < 24.0, "{farthest}");
-    assert!(back < 0.6, "{back}");
+    assert!(back < 0.8, "{back}");
 }
 
 #[test]

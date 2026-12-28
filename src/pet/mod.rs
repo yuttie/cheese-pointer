@@ -79,7 +79,7 @@ const POKE_AGAIN: f32 = 0.42;
 const RUN_ON: f32 = 0.65;
 /// To run the other way, it turns its head first, by so many radians per second. Its
 /// forelegs step after it.
-const RUN_LOOK: f32 = 14.0;
+const RUN_LOOK: f32 = 11.0;
 /// How much of its speed is left when it has to turn round completely.
 const RUN_TURN: f32 = 0.2;
 /// A nose faster than this, in ground pixels per second, has something else to do.
