@@ -34,8 +34,8 @@ other compositors are not supported.
 
 ### Windows
 
-Windows 10, version 1703 or later, or Windows 11, on a 64-bit PC. So far it has only
-been tried under Wine.
+Windows 10, version 1703 or later, or Windows 11, on a 64-bit PC. So far it has been
+tried on one such PC and under Wine.
 
 ## Use
 
@@ -100,6 +100,7 @@ notices that its overlay has gone and undoes it by itself.
 - Being drawn by a program, it lags the hardware cursor by a frame or two.
 - It appears in screenshots and recordings.
 - There is no sound.
+- Scrolling with a touchpad is untested, on Linux as well as on Windows.
 
 On Windows also:
 
