@@ -1008,3 +1008,33 @@ fn its_bones_keep_their_lengths_when_it_washes() {
         assert_bones_are_as_long(pet, &mut usual, t);
     });
 }
+
+#[test]
+fn it_closes_its_toes_only_in_the_air() {
+    let lifted = |pet: &Pet| {
+        let pose = pet.pose();
+        let model = Model::new(pet, &pose);
+        [-1.0, 1.0].map(|side| {
+            let (fore, hind) = (
+                model.front_leg_at(&pose, side),
+                model.hind_leg_at(&pose, side),
+            );
+            [fore.1.lifted, hind.1.lifted]
+        })
+    };
+    for settings in builds() {
+        let mut pet = Pet::new(settings, Vec2::ZERO);
+        let mut now = 0.0;
+        // At rest, standing up, at rest again and washing its face.
+        for (until, fore) in [(4.0, 0.0), (6.6, 1.0), (12.0, 0.0), (15.0, 1.0)] {
+            while now < until {
+                pet.update(FRAME, Vec2::ZERO, &[]);
+                now += FRAME.as_secs_f32();
+            }
+            for [is_fore, is_hind] in lifted(&pet) {
+                assert!((is_fore - fore).abs() < 0.05, "{is_fore} after {until} s");
+                assert!(is_hind < 0.05, "{is_hind} after {until} s");
+            }
+        }
+    }
+}

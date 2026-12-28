@@ -222,6 +222,14 @@ pub struct Model {
     hop: f32,
 }
 
+/// How the toes of a foot are held: which way they point and which way the back of the
+/// foot looks, and how far it is off the ground, from 0 to 1.
+pub struct Toes {
+    ahead: Vec3,
+    back: Vec3,
+    pub lifted: f32,
+}
+
 /// The colours of the coat as the sculpture needs them.
 struct Palette {
     fur: Rgb,
@@ -835,9 +843,9 @@ impl Model {
         sculpt.smooth_limb(&rim, flesh);
     }
 
-    /// Where the shoulder, the elbow, the wrist and the palm of a foreleg are, and
-    /// which way its toes point.
-    pub fn front_leg_at(&self, pose: &Pose, side: f32) -> ([Vec3; 4], Vec3) {
+    /// Where the shoulder, the elbow, the wrist and the palm of a foreleg are, and how
+    /// its toes are held.
+    pub fn front_leg_at(&self, pose: &Pose, side: f32) -> ([Vec3; 4], Toes) {
         let girth = self.build.girth;
         // Fat spreads the legs.
         let apart = side * girth * (1.0 + 0.55 * self.build.fat);
@@ -866,7 +874,7 @@ impl Model {
         let level = self.head.direction(1.0, side * 0.12).extend(0.0);
         let posed = self.posture.posed;
         let mut joints = [shoulder, elbow, wrist, palm];
-        let mut ahead = level;
+        let (mut ahead, mut off_face) = (level, Vec3::Z);
         if pose.gallop > 0.0 {
             let foot = &pose.feet[if side > 0.0 { 2 } else { 3 }];
             let facing = self.facing(2.6 * girth / self.build.trunk);
@@ -905,8 +913,11 @@ impl Model {
         if pose.groom > 0.0 {
             // It washes its face.
             let palm = joints[3].lerp(self.washed(pose, side), pose.groom);
-            // The fingers lie around the face.
-            let fingers = self.head_direction(Vec3::new(0.35, -side * 0.6, 0.7));
+            // The hand goes on where the forearm ends, but lies flat on the face.
+            let away = self.away_from_face(pose, side);
+            let along =
+                (palm - shoulder).normalize_or(ahead) + self.head_direction(Vec3::Y * -0.4 * side);
+            let fingers = along.reject_from(away).normalize_or(ahead);
             let hand = (joints[3] - joints[2]).normalize_or(ahead);
             let hand = hand.lerp(fingers, pose.groom).normalize_or(ahead);
             let [upper, lower, last] = FORELEG.map(|length| length * girth);
@@ -927,8 +938,35 @@ impl Model {
                 *joint = joint.lerp(to, washes);
             }
             ahead = ahead.lerp(fingers, pose.groom);
+            off_face = away;
         }
-        (joints, ahead.normalize_or(level))
+        let ahead = ahead.normalize_or(level);
+        let back = ahead.cross(self.head.direction(0.0, 1.0).extend(0.0));
+        let back = back.lerp(off_face, pose.groom);
+        let lifted = self.lifted(joints[3], 1.2).max(pose.curl);
+        (
+            joints,
+            Toes {
+                ahead,
+                back,
+                lifted,
+            },
+        )
+    }
+
+    /// From 0 to 1, how far a foot is off the ground, where it would be `up`.
+    fn lifted(&self, foot: Vec3, up: f32) -> f32 {
+        let girth = self.build.girth;
+        smooth((foot.z + self.hop - up * girth) / (1.5 * girth))
+    }
+
+    /// Which way the face looks where the palm is that washes it.
+    fn away_from_face(&self, pose: &Pose, side: f32) -> Vec3 {
+        let at = wash::paw(pose.groomed_for, side);
+        // The middle of the skull goes from the neck down to the muzzle.
+        let ahead = at.x.clamp(0.0, 12.0);
+        let away = Vec3::new(0.0, at.y * side, at.z + ahead / 6.0);
+        self.head_direction(away.normalize_or(Vec3::Z))
     }
 
     /// Where the palm is that washes the face.
@@ -941,7 +979,7 @@ impl Model {
         let girth = self.build.girth;
         // Fat thickens the legs where they join the trunk.
         let thick = girth * (1.0 + 0.6 * self.build.fat);
-        let ([shoulder, elbow, wrist, palm], ahead) = self.front_leg_at(pose, side);
+        let ([shoulder, elbow, wrist, palm], toes) = self.front_leg_at(pose, side);
         let arm = [
             ball(shoulder, 3.0 * thick, palette.fur),
             ball(elbow, 2.1 * thick, palette.fur),
@@ -950,12 +988,12 @@ impl Model {
         sculpt.limb(&arm, palette.fur_flesh(1.6));
         sculpt.limb(
             &[
-                ball(wrist, 1.0 * girth, palette.skin),
-                ball(palm, 1.3 * girth, palette.skin),
+                ball(wrist, 0.95 * girth, palette.skin),
+                ball(palm, 1.1 * girth, palette.skin),
             ],
             palette.skin_flesh(),
         );
-        self.toes(sculpt, palette, palm, ahead, 4, 1.4);
+        self.toes(sculpt, palette, palm, &toes, &[1.6, 1.95, 1.9, 1.5]);
     }
 
     /// Where a point of the trunk is ahead of the nose, to the side and up, as if
@@ -987,9 +1025,9 @@ impl Model {
         [from, middle, ankle, ankle + foot * last].map(|at| self.stand(-at.x, at.y, at.z))
     }
 
-    /// Where the hip, the knee, the heel and the sole of a hind leg are, and which
-    /// way its toes point.
-    pub fn hind_leg_at(&self, pose: &Pose, side: f32) -> ([Vec3; 4], Vec3) {
+    /// Where the hip, the knee, the heel and the sole of a hind leg are, and how its toes
+    /// are held.
+    pub fn hind_leg_at(&self, pose: &Pose, side: f32) -> ([Vec3; 4], Toes) {
         let girth = self.build.girth;
         let apart = side * girth * (1.0 + 0.55 * self.build.fat);
         let step = pose.gait.hind_foot(side > 0.0);
@@ -1047,13 +1085,23 @@ impl Model {
             let direction = hips_face.direction(foot.x, foot.y).extend(foot.z);
             ahead = ahead.lerp(direction, posed);
         }
-        (joints, ahead.normalize_or(Vec3::X))
+        let ahead = ahead.normalize_or(Vec3::X);
+        let back = ahead.cross(hips_face.direction(0.0, 1.0).extend(0.0));
+        let lifted = self.lifted(joints[3], 1.1);
+        (
+            joints,
+            Toes {
+                ahead,
+                back,
+                lifted,
+            },
+        )
     }
 
     fn hind_leg(&self, sculpt: &mut Sculpt, palette: &Palette, pose: &Pose, side: f32) {
         let girth = self.build.girth;
         let thick = girth * (1.0 + 0.6 * self.build.fat);
-        let ([hip, knee, heel, sole], ahead) = self.hind_leg_at(pose, side);
+        let ([hip, knee, heel, sole], toes) = self.hind_leg_at(pose, side);
         let thigh = [
             ball(hip, 5.0 * thick, palette.fur),
             ball(knee, 3.3 * thick, palette.fur),
@@ -1066,34 +1114,44 @@ impl Model {
         sculpt.limb(&shank, palette.fur_flesh(1.6));
         sculpt.limb(
             &[
-                ball(heel, 1.1 * girth, palette.skin),
-                ball(sole, 1.35 * girth, palette.skin),
+                ball(heel, 1.05 * girth, palette.skin),
+                ball(sole, 1.25 * girth, palette.skin),
             ],
             palette.skin_flesh(),
         );
-        self.toes(sculpt, palette, sole, ahead, 5, 1.5);
+        self.toes(sculpt, palette, sole, &toes, &[1.4, 1.9, 2.0, 1.9, 1.3]);
     }
 
+    /// Toes of the given lengths. They lie side by side and spread only a little when the
+    /// foot is on the ground. In the air, they close and bend.
     fn toes(
         &self,
         sculpt: &mut Sculpt,
         palette: &Palette,
-        palm: Vec3,
-        ahead: Vec3,
-        count: usize,
-        length: f32,
+        ball_of_foot: Vec3,
+        foot: &Toes,
+        lengths: &[f32],
     ) {
+        /// How far apart the middles of two toes are where they begin.
+        const APART: f32 = 0.52;
         let girth = self.build.girth;
-        let across = Vec3::Z.cross(ahead).normalize_or(Vec3::X);
-        for i in 0..count {
-            let spread = 2.0 * i as f32 / (count - 1) as f32 - 1.0;
-            let way = (ahead + across * 0.6 * spread).normalize();
-            let from = palm + across * 0.8 * girth * spread;
-            let tip = palm + (across * 0.7 * spread + way * (0.6 + length)) * girth;
+        let across = foot.back.cross(foot.ahead).normalize_or(Vec3::X);
+        let up = foot.ahead.cross(across);
+        let on_ground = 1.0 - foot.lifted;
+        let (sin, cos) = (0.15 + 0.6 * foot.lifted).sin_cos();
+        for (i, length) in lengths.iter().enumerate() {
+            let middle = (lengths.len() - 1) as f32 / 2.0;
+            let aside = i as f32 - middle;
+            let spread = 0.2 * on_ground * aside / middle;
+            let way = (foot.ahead + across * spread).normalize();
+            let root = ball_of_foot + (across * APART * aside + way * 0.5) * girth;
+            let knuckle = root + way * 0.5 * length * girth;
+            let tip = knuckle + (way * cos - up * sin) * 0.5 * length * girth;
             sculpt.limb(
                 &[
-                    ball(from, 0.6 * girth, palette.skin),
-                    ball(tip, 0.5 * girth, palette.skin),
+                    ball(root, 0.44 * girth, palette.skin),
+                    ball(knuckle, 0.42 * girth, palette.skin),
+                    ball(tip, 0.32 * girth, palette.skin),
                 ],
                 palette.skin_flesh(),
             );
