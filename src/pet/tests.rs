@@ -731,3 +731,58 @@ fn it_finishes_grooming_before_it_looks_for_a_place_to_sleep() {
         assert!(late < 1.0, "it falls asleep {late} s late");
     }
 }
+
+#[test]
+fn it_stands_up_first_and_grooms_later() {
+    let mut pet = pet(Role::Pointer);
+    let here = Vec2::new(500.0, 500.0);
+    let mut moods = vec![];
+    while pet.mood() != Mood::Asleep {
+        pet.update(FRAME, here, &[]);
+        assert!(pet.stand == 0.0 || pet.groom == 0.0, "it does both at once");
+        assert_eq!(pet.tip(), here);
+        if moods.last() != Some(&pet.mood()) {
+            moods.push(pet.mood());
+        }
+    }
+    let awake = Mood::Awake;
+    let expected = [awake, Mood::Standing, awake, Mood::Grooming, awake];
+    assert_eq!(moods[..5], expected);
+}
+
+#[test]
+fn whatever_comes_up_gets_it_back_on_all_fours() {
+    let here = Vec2::ZERO;
+    for (event, step) in [
+        (Some(Event::Press(Button::Left)), 0.0),
+        (Some(Event::Press(Button::Middle)), 0.0),
+        (Some(Event::Scroll(1)), 0.0),
+        (None, 5.0),
+    ] {
+        let mut pet = Pet::new(Settings::default(), here);
+        run(&mut pet, STAND_START + 1.5, here);
+        assert_eq!(pet.pose().stand, 1.0);
+        assert_eq!(pet.frame_budget(), None);
+        let mut cursor = here;
+        for i in 0..(rear::HURRY / FRAME.as_secs_f32()) as usize + 1 {
+            cursor.x += step;
+            let events = if i == 0 { event.as_slice() } else { &[] };
+            pet.update(FRAME, cursor, events);
+        }
+        assert_eq!(pet.pose().stand, 0.0, "{event:?}");
+    }
+}
+
+#[test]
+fn it_gets_down_before_it_lies_down() {
+    let settings = Settings {
+        sleep_after: Duration::from_secs(6),
+        ..Settings::default()
+    };
+    let mut pet = Pet::new(settings, Vec2::ZERO);
+    while pet.nap.is_none() {
+        pet.update(FRAME, Vec2::ZERO, &[]);
+    }
+    assert_eq!(pet.stand, 0.0);
+    assert!(pet.still_for < 6.0 + rear::DROP + 0.1);
+}

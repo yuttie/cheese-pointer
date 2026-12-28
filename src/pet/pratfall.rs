@@ -111,6 +111,9 @@ pub struct Posture {
     /// how much higher they are than that.
     pub seated: f32,
     pub lift: f32,
+    /// From 0 to 1, how much they are raised further if the bottom would get into the
+    /// ground otherwise.
+    pub clear: f32,
     /// From 0 to 1, how much of the posture of the legs is given by what follows. The
     /// rest is how it stands or runs.
     pub posed: f32,
@@ -132,6 +135,19 @@ pub struct Foot {
     pub pitch: f32,
     /// How much farther than at rest it is from the other foot.
     pub apart: f32,
+}
+
+impl Foot {
+    pub fn lerp(self, to: Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            free: self.free.lerp(to.free, t),
+            planted: self.planted.lerp(to.planted, t),
+            freed: mix(self.freed, to.freed),
+            pitch: mix(self.pitch, to.pitch),
+            apart: mix(self.apart, to.apart),
+        }
+    }
 }
 
 pub fn posture(progress: f32) -> Posture {
@@ -183,6 +199,7 @@ pub fn posture(progress: f32) -> Posture {
         shift,
         seated,
         lift: lift(t),
+        clear: 0.0,
         posed: smooth(t / 0.04) * (1.0 - smooth((t - 1.12) / (TIME - 1.12))),
         hind_feet: hind_feet(t),
         forefeet: forefeet(t),

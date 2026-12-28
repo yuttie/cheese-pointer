@@ -12,7 +12,7 @@ use super::sculpt::{Ball, Corner, Flesh, Rgb, Sculpt, Tint, mix};
 use super::{CHEESE, CHEESE_EDGE, Coat, EYE, Facing, INK, fade, rgb};
 use crate::camera::{TO_VIEWER, project, seen_at};
 use crate::pet::pratfall::{self, LANDED, Posture, SEATED, tail_swing};
-use crate::pet::{Build, HIPS, POKE, POKED, Pet, Pose, Spine, TAIL_JOINTS, gallop, smooth};
+use crate::pet::{Build, HIPS, POKE, POKED, Pet, Pose, Spine, TAIL_JOINTS, gallop, rear, smooth};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::f32::consts::PI;
 use tiny_skia::{Color, PathBuilder};
@@ -167,6 +167,7 @@ fn bend(build: &Build, posture: &Posture, pose: &Pose, later: f32) -> Back<{ TRU
     // How high the hips have to be for nothing to be below the ground.
     let sitting = from.y - seat(build, &back).y;
     let height = hip.y + (sitting - hip.y) * posture.seated + posture.lift * build.girth;
+    let height = height + (sitting - height).max(0.0) * posture.clear;
     back.shift(Vec2::new(hip.x + posture.shift * build.girth, height) + moved - from);
     back
 }
@@ -201,6 +202,8 @@ pub struct Model {
     pitch: f32,
     /// Biting makes the head swell. It must not move the nose, though.
     swell: f32,
+    /// How its nose twitches, from -1 to 1.
+    sniff: f32,
     poke: Poke,
     /// How far a poke has moved the neck.
     lean: Vec3,
@@ -310,7 +313,8 @@ impl Model {
         };
         // How far it looks up the screen.
         let away = (-head.forward.y).max(0.0);
-        let posture = pratfall::posture(pose.pratfall);
+        let fall = pratfall::posture(pose.pratfall);
+        let posture = rear::posture(fall, pose.stand, pose.stood_for);
         let mut model = Self {
             nose: Vec3::ZERO,
             build,
@@ -331,9 +335,18 @@ impl Model {
             // just enough to keep the nose in sight.
             pitch: 0.14 * (1.0 - pose.curl * (1.0 - away)) + 0.25 * away,
             swell: 1.0 + 0.1 * pose.chomp + 0.06 * pose.jolt,
+            sniff: rear::sniff(pose.stand, pose.stood_for),
         };
         model.nose = model.on_head(NOSE) - pose.aside.extend(0.0);
         model.posture = posture;
+        // Its head turns around the neck.
+        let length = NOSE.x * model.head_scale;
+        let look = Vec2::from_angle(rear::look(pose.stand, pose.stood_for));
+        let turned = look.rotate(forward);
+        model.head = Facing {
+            at: (turned - forward) * length,
+            forward: turned,
+        };
         let neck = model.on_head(Vec3::ZERO);
         model.poke = Poke::at(pose.poke, pose.poke_before);
         // Lowering the head would hide the nose behind it then.
@@ -399,7 +412,7 @@ impl Model {
                 at.with_z(at.z.max(LYING) - self.hop)
             })
         };
-        if pose.pratfall >= 1.0 {
+        if pose.pratfall >= 1.0 && pose.stand == 0.0 {
             return if pose.gallop > 0.0 { waving() } else { rest };
         }
         let swung = |along: f32| tail_swing(pose.pratfall, along);
@@ -605,12 +618,15 @@ impl Model {
         let part = |(at, r): (Vec3, f32), color| {
             ball(self.on_head(at), r * self.swell * self.head_scale, color)
         };
-        let skull = SKULL.map(|piece| part(piece, palette.fur));
+        // Its muzzle twitches, and its nose even more so.
+        let twitch = |ahead: f32| Vec3::Z * 0.7 * self.sniff * smooth((ahead - 8.0) / 5.0);
+        let skull = SKULL.map(|(at, r)| part((at + twitch(at.x), r), palette.fur));
         sculpt.smooth_limb(&skull, palette.fur_flesh(1.5));
         let mirror = |p: Vec3, side: f32| Vec3::new(p.x, p.y * side, p.z);
         let chubby = 1.0 + 0.3 * self.build.fat;
         for side in [-1.0, 1.0] {
-            let jaw = JAW.map(|(at, r)| part((mirror(at, side), r * chubby), palette.fur));
+            let jaw =
+                JAW.map(|(at, r)| part((mirror(at, side) + twitch(at.x), r * chubby), palette.fur));
             sculpt.limb(&jaw, palette.fur_flesh(1.5));
             let pad = part((mirror(JAW[1].0, side), JAW[1].1 + 0.9), palette.belly);
             sculpt.tint(Tint {
@@ -647,7 +663,8 @@ impl Model {
                 });
             }
         }
-        let nose = part((NOSE - Vec3::X * 1.0, 1.3), palette.flesh);
+        let at = NOSE - Vec3::X * 1.0 + 1.5 * twitch(NOSE.x);
+        let nose = part((at, 1.3 + 0.12 * self.sniff), palette.flesh);
         let bare = Flesh {
             contour: None,
             ..palette.skin_flesh()
@@ -1081,7 +1098,7 @@ impl Model {
     }
 
     fn whiskers(&self, canvas: &mut Canvas, coat: &Coat, pose: &Pose, near: bool) {
-        let sniff = 0.5 * (pose.clock * 11.0).sin() * (1.0 - pose.curl);
+        let sniff = 0.5 * (pose.clock * 11.0).sin() * (1.0 - pose.curl) + 2.2 * self.sniff;
         for side in [-1.0, 1.0] {
             // They are hidden behind the head at their roots or in front of it.
             let outward = self.head_direction(Vec3::new(0.5, side * 0.8, -0.2));
