@@ -160,6 +160,8 @@ pub(crate) fn step(
             Vec2::new(forward.dot(off), forward.perp().dot(off))
         };
         let place = |seen: Vec2| at + forward * seen.x + forward.perp() * seen.y;
+        // A leg is only so long.
+        let within_reach = |seen: Vec2| below + (seen - below).clamp_length_max(13.0 * build.girth);
         foot.at -= travelled;
         let hind = i < 2;
         // The body passes over the middle of where the foot stands.
@@ -178,14 +180,12 @@ pub(crate) fn step(
                 foot.swings = false;
                 foot.up = 0.0;
                 foot.pitch = standing(t, hind);
-                // A leg is only so long.
-                let seen = seen(foot.at) - below;
-                foot.at = place(below + seen.clamp_length_max(13.0 * build.girth));
+                foot.at = place(within_reach(seen(foot.at)));
             },
             Phase::Swings(t) => {
                 if !foot.swings {
                     foot.swings = true;
-                    foot.from = seen(foot.at);
+                    foot.from = within_reach(seen(foot.at));
                 }
                 let to = below + ahead * reach / 2.0;
                 // At both ends it moves along with the ground.

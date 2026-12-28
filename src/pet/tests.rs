@@ -617,3 +617,20 @@ fn its_feet_and_its_back_are_at_the_same_point_of_the_stride() {
     }
     assert!(landings > 10, "{landings}");
 }
+
+#[test]
+fn no_foot_stays_behind_when_the_pointer_leaps() {
+    for later in 0..12 {
+        let mut pet = pet(Role::Pointer);
+        for i in 0..60 + later {
+            let scroll = [Event::Scroll(1)];
+            pet.update(FRAME, Vec2::ZERO, if i % 6 == 0 { &scroll } else { &[] });
+        }
+        for _ in 0..30 {
+            pet.update(FRAME, Vec2::X * 3000.0, &[]);
+            for foot in &pet.feet {
+                assert!(foot.at.length() < 60.0, "{}, {later}", foot.at);
+            }
+        }
+    }
+}
