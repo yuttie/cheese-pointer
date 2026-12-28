@@ -618,6 +618,10 @@ impl Film {
             if distance <= 0.0 || distance >= width || near <= sample.near {
                 return;
             }
+            if sample.what == flesh.id && near - sample.near < flesh.blend {
+                // They melt into each other.
+                return;
+            }
             if sample.what == flesh.id && flesh.blend == 0.0 {
                 // Within a thin part, only a shadow.
                 let shadow = smoothstep(0.0, 1.5, near - sample.near);
