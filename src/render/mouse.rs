@@ -1042,7 +1042,7 @@ impl Model {
     }
 
     fn squeak(&self, canvas: &mut Canvas, pose: &Pose) {
-        let tip = project(self.nose);
+        let tip = project(self.on_head(NOSE));
         let back = project(self.on_head(NOSE - Vec3::X * 8.0));
         let forward = (tip - back).normalize_or(Vec2::NEG_Y);
         for angle in [-0.7, 0.0, 0.7] {
