@@ -95,7 +95,7 @@ fn main() {
             &[(0.55, Event::Press(Button::Middle))],
         ),
         after(1.0, |t| Vec2::new(-2400.0 * t, 900.0 * t), &[]),
-        after(18.1, |t| Vec2::X * if t > 18.0 { 4.0 } else { 0.0 }, &[]),
+        after(17.7, |t| Vec2::X * if t > 17.6 { 4.0 } else { 0.0 }, &[]),
     ];
     let headings = [
         0.0, 35.0, 90.0, 145.0, 180.0, 215.0, 250.0, 270.0, 290.0, 325.0,
